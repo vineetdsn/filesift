@@ -13,6 +13,8 @@ FONT_STAT_PT = 26
 FONT_STAT_WEIGHT = 600
 
 FONT_FAMILIES = (
+    "Nunito",
+    "Outfit",
     "Plus Jakarta Sans",
     "Inter",
     "Segoe UI Variable Text",
@@ -113,7 +115,7 @@ def build_stylesheet(p: Palette) -> str:
         background: {p.bg};
         color: {p.text};
         font-size: 13px;
-        font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+        font-family: 'Nunito', 'Outfit', 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
     }}
     QMainWindow, QDialog {{
         background: {p.bg};
@@ -349,7 +351,7 @@ def pick_font(app) -> None:
     from pathlib import Path
     from PySide6.QtGui import QFont, QFontDatabase
     fonts_dir = Path(__file__).parent / "fonts"
-    for font_name in ("PlusJakartaSans.ttf", "Inter.ttf"):
+    for font_name in ("Nunito.ttf", "Outfit.ttf", "PlusJakartaSans.ttf", "Inter.ttf"):
         font_file = fonts_dir / font_name
         if font_file.exists():
             QFontDatabase.addApplicationFont(str(font_file))
