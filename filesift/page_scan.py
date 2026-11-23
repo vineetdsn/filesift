@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QHBoxLayout,
                                QLabel, QProgressBar, QPushButton, QScrollArea,
                                QSizePolicy, QSlider, QStackedWidget,
@@ -26,11 +26,23 @@ class CentralTabButton(QPushButton):
         self._icon_name = icon_name
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(34)
+        self.setFixedHeight(36)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         f = self.font()
         f.setPointSize(10)
         f.setWeight(QFont.Weight.Medium)
         self.setFont(f)
+
+    def sizeHint(self) -> QSize:
+        f = self.font()
+        f.setBold(True)
+        fm = QFontMetrics(f)
+        text_w = fm.horizontalAdvance(self.text())
+        total_w = 16 + 10 + text_w + 36
+        return QSize(total_w, 36)
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
@@ -68,14 +80,16 @@ class CentralTabButton(QPushButton):
         p.setFont(f)
         fm = p.fontMetrics()
         text_w = fm.horizontalAdvance(self.text())
-        total_w = pm.width() + 8 + text_w
-        start_x = (float(self.width()) - float(total_w)) / 2.0
+        total_content_w = pm.width() + 10 + text_w
+        start_x = max(14.0, (float(self.width()) - float(total_content_w)) / 2.0)
         icon_y = (float(self.height()) - float(pm.height())) / 2.0
 
         p.drawPixmap(QPointF(start_x, icon_y), pm)
 
         p.setPen(fg)
-        text_r = QRectF(start_x + float(pm.width()) + 8.0, 0.0, float(text_w) + 4.0, float(self.height()))
+        text_x = start_x + float(pm.width()) + 10.0
+        avail_w = max(10.0, float(self.width()) - text_x - 10.0)
+        text_r = QRectF(text_x, 0.0, avail_w, float(self.height()))
         p.drawText(text_r, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
 
 
@@ -139,14 +153,17 @@ class DirectoryTargetCard(QFrame):
             top_info.addWidget(b_lbl)
         top_info.addStretch(1)
 
-        path_lbl = QLabel(path_str)
-        path_lbl.setProperty("kind", "muted")
-        pf = path_lbl.font()
+        self._path_lbl = QLabel()
+        self._path_lbl.setProperty("kind", "muted")
+        pf = self._path_lbl.font()
         pf.setPointSize(10)
-        path_lbl.setFont(pf)
+        self._path_lbl.setFont(pf)
+        fm = self._path_lbl.fontMetrics()
+        self._path_lbl.setText(fm.elidedText(path_str, Qt.TextElideMode.ElideMiddle, 380))
+        self._path_lbl.setToolTip(path_str)
 
         info_col.addLayout(top_info)
-        info_col.addWidget(path_lbl)
+        info_col.addWidget(self._path_lbl)
         lay.addLayout(info_col, 1)
 
         est_lbl = QLabel(est_str)
@@ -171,6 +188,9 @@ class DirectoryTargetCard(QFrame):
 
     def set_path(self, new_path: str) -> None:
         self._path = new_path
+        fm = self._path_lbl.fontMetrics()
+        self._path_lbl.setText(fm.elidedText(new_path, Qt.TextElideMode.ElideMiddle, 380))
+        self._path_lbl.setToolTip(new_path)
         self.update()
 
     def paintEvent(self, _e) -> None:
@@ -413,7 +433,7 @@ class ScanPage(QWidget):
 
         # Top tab selector inside the panel
         tab_bar = QHBoxLayout()
-        tab_bar.setSpacing(8)
+        tab_bar.setSpacing(10)
 
         self._btn_targets = CentralTabButton("folder", "Scan Targets & Paths")
         self._btn_vault = CentralTabButton("shield", "Safe Protection Vault")
