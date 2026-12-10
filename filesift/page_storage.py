@@ -141,11 +141,12 @@ class DriveUsageCard(Card):
     def __init__(self, info: DriveInfo, is_targeted: bool = False, parent=None):
         super().__init__("panel", parent)
         self._info = info
+        self.setFixedHeight(104)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 16, 18, 16)
-        lay.setSpacing(12)
+        lay.setContentsMargins(18, 14, 18, 16)
+        lay.setSpacing(10)
 
         top_row = QHBoxLayout()
         top_row.setSpacing(12)
