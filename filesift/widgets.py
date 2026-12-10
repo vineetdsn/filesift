@@ -457,6 +457,7 @@ class WindowDots(QWidget):
 class Sidebar(QFrame):
     """Full Scandinavian minimalist sidebar with brand header and theme switcher."""
     page_requested = Signal(str)
+    theme_changed = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -515,8 +516,8 @@ class Sidebar(QFrame):
 
         # Primary Navigation (Concept 6)
         self._scan = NavButton("scan", "cards", "File cards")
-        self._storage = NavButton("scan", "disk", "Storage")
-        self._recents = NavButton("scan", "scan", "Recents")
+        self._storage = NavButton("storage", "disk", "Storage")
+        self._recents = NavButton("recents", "scan", "Recents")
 
         for b in (self._scan, self._storage, self._recents):
             b.requested.connect(self.page_requested)
@@ -545,7 +546,7 @@ class Sidebar(QFrame):
         lay.addStretch(1)
 
         # Settings nav button
-        self._settings = NavButton("scan", "settings", "Settings")
+        self._settings = NavButton("settings", "settings", "Settings")
         self._settings.requested.connect(self.page_requested)
         lay.addWidget(self._settings)
 
@@ -563,6 +564,9 @@ class Sidebar(QFrame):
         p.setPen(QPen(QColor(pal.panel_border), 1))
         p.drawLine(self.width() - 1, 0, self.width() - 1, self.height())
 
+    def apply_theme_mode(self, mode: str) -> None:
+        self._on_theme_changed(mode)
+
     def _on_theme_changed(self, mode: str) -> None:
         app = QApplication.instance()
         if app:
@@ -570,11 +574,15 @@ class Sidebar(QFrame):
             self._theme_pill.set_mode(mode)
             for widget in app.topLevelWidgets():
                 widget.update()
+        self.theme_changed.emit(mode)
 
     def set_active(self, page_id: str) -> None:
         self._scan.set_active(page_id == "scan")
+        self._storage.set_active(page_id == "storage")
+        self._recents.set_active(page_id == "recents")
         self._dup.set_active(page_id == "duplicates")
         self._clean.set_active(page_id == "cleanup")
+        self._settings.set_active(page_id == "settings")
 
     def set_badges(self, dups: int, safe: int) -> None:
         self._dup.set_badge(dups)

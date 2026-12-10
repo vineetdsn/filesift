@@ -712,6 +712,17 @@ class ScanPage(QWidget):
         self._btn_engines.setChecked(idx == 2)
 
     # ----- Directory Target Card Management -----
+    def add_target(self, path_str: str) -> None:
+        self._add_target_card(path_str)
+        self.ctx.settings.set_list("scan_roots", [c.path() for c in self._target_cards])
+
+    def set_targets(self, paths: list[str]) -> None:
+        for card in list(self._target_cards):
+            self._remove_target_card(card.path())
+        for p in paths:
+            self._add_target_card(p)
+        self.ctx.settings.set_list("scan_roots", [c.path() for c in self._target_cards])
+
     def _add_target_card(self, path_str: str) -> None:
         path_str = path_str.replace("/", "\\")
         if any(c.path() == path_str for c in self._target_cards):
