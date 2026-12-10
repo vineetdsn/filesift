@@ -638,6 +638,10 @@ class StorageGauge(QWidget):
         self.setFixedHeight(10)
         self._ratios = [0.24, 0.14, 0.08, 0.04]  # sys, media, docs, dups
 
+    def set_ratios(self, ratios: list[float]) -> None:
+        self._ratios = list(ratios[:4])
+        self.update()
+
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
