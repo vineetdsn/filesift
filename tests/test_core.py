@@ -89,7 +89,28 @@ def test_store_migration():
             pass
 
 
+def test_history_and_cache_helpers():
+    con = store.connect(":memory:")
+    cache = store.Cache(con)
+    assert cache.count() == 0
+    cache.put("C:\\a.jpg", 100, 1.0, sha="abc")
+    cache.commit()
+    assert cache.count() == 1
+    cache.clear()
+    assert cache.count() == 0
+
+    hist = store.History(con)
+    hist.add_scan(["C:\\Pictures", "C:\\Downloads"], files=42, groups_count=3, reclaimable=2048, ts=1700000000.0)
+    rows = hist.recent_scans()
+    assert len(rows) == 1
+    assert rows[0]["roots"] == ["C:\\Pictures", "C:\\Downloads"]
+    assert rows[0]["files"] == 42 and rows[0]["groups_count"] == 3
+    hist.clear()
+    assert hist.recent_scans() == []
+
+
 if __name__ == "__main__":
     test_scan_duplicates_and_classify()
     test_store_migration()
+    test_history_and_cache_helpers()
     print("ALL OK")

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from pathlib import Path
 
 APP_DIR = Path.home() / ".filesift"
@@ -14,6 +15,14 @@ CREATE TABLE IF NOT EXISTS cache (
     path TEXT PRIMARY KEY, size INTEGER, mtime REAL, feat TEXT, sha TEXT, text TEXT
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS scan_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    roots TEXT NOT NULL,
+    files INTEGER NOT NULL,
+    groups_count INTEGER NOT NULL,
+    reclaimable INTEGER NOT NULL
+);
 """
 
 
@@ -101,4 +110,53 @@ class Cache:
 
     def forget(self, paths: list[str]) -> None:
         self.con.executemany("DELETE FROM cache WHERE path=?", [(p,) for p in paths])
+        self.con.commit()
+
+    def count(self) -> int:
+        row = self.con.execute("SELECT COUNT(*) AS c FROM cache").fetchone()
+        return int(row["c"]) if row else 0
+
+    def clear(self) -> None:
+        self.con.execute("DELETE FROM cache")
+        self.con.commit()
+
+
+class History:
+    """Persists completed scan summaries for the Recents view."""
+
+    def __init__(self, con: sqlite3.Connection):
+        self.con = con
+
+    def add_scan(self, roots: list[str], files: int, groups_count: int,
+                 reclaimable: int, ts: float | None = None) -> None:
+        self.con.execute(
+            "INSERT INTO scan_history(ts, roots, files, groups_count, reclaimable) VALUES(?,?,?,?,?)",
+            (ts if ts is not None else time.time(), json.dumps(roots), files, groups_count, reclaimable),
+        )
+        self.con.commit()
+
+    def recent_scans(self, limit: int = 25) -> list[dict]:
+        rows = self.con.execute(
+            "SELECT id, ts, roots, files, groups_count, reclaimable "
+            "FROM scan_history ORDER BY ts DESC, id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        out: list[dict] = []
+        for r in rows:
+            try:
+                roots = json.loads(r["roots"])
+            except (ValueError, TypeError):
+                roots = []
+            out.append({
+                "id": r["id"],
+                "ts": r["ts"],
+                "roots": roots if isinstance(roots, list) else [],
+                "files": r["files"],
+                "groups_count": r["groups_count"],
+                "reclaimable": r["reclaimable"],
+            })
+        return out
+
+    def clear(self) -> None:
+        self.con.execute("DELETE FROM scan_history")
         self.con.commit()
