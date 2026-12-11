@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -12,6 +13,77 @@ SKIP_DIR_NAMES = {
     "program files (x86)", "programdata", "appdata", "node_modules", ".git",
     "__pycache__", ".venv", "venv",
 }
+
+INSTALLER_EXTS = {".exe", ".msi", ".apk", ".dmg", ".iso"}
+
+
+def quick_dir_stats(path: str, max_items: int = 12000) -> tuple[int, int]:
+    """Fast non-hashing estimate of (total_bytes, file_count) under a directory."""
+    total_bytes = 0
+    count = 0
+    stack = [path]
+    while stack and count < max_items:
+        cur = stack.pop()
+        try:
+            it = os.scandir(cur)
+        except OSError:
+            continue
+        with it:
+            for entry in it:
+                try:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name.lower() in SKIP_DIR_NAMES or entry.name.startswith("."):
+                            continue
+                        stack.append(entry.path)
+                    elif entry.is_file(follow_symlinks=False):
+                        total_bytes += entry.stat().st_size
+                        count += 1
+                        if count >= max_items:
+                            break
+                except OSError:
+                    continue
+    return total_bytes, count
+
+
+def estimate_windows_caches() -> dict[str, tuple[int, list[str]]]:
+    """Estimate reclaimable sizes and paths for Temp, Browser caches, and Installers."""
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    temp_dirs = [d for d in {tempfile.gettempdir()} if d and os.path.isdir(d)]
+
+    browser_candidates = []
+    if local_app:
+        browser_candidates = [
+            os.path.join(local_app, "Google", "Chrome", "User Data", "Default", "Cache"),
+            os.path.join(local_app, "Microsoft", "Edge", "User Data", "Default", "Cache"),
+            os.path.join(local_app, "BraveSoftware", "Brave-Browser", "User Data", "Default", "Cache"),
+        ]
+    browser_dirs = [d for d in browser_candidates if os.path.isdir(d)]
+
+    temp_bytes = sum(quick_dir_stats(d, max_items=4000)[0] for d in temp_dirs)
+    browser_bytes = sum(quick_dir_stats(d, max_items=4000)[0] for d in browser_dirs)
+
+    downloads = str(Path.home() / "Downloads")
+    inst_bytes = 0
+    if os.path.isdir(downloads):
+        try:
+            with os.scandir(downloads) as it:
+                for entry in it:
+                    try:
+                        if entry.is_file(follow_symlinks=False):
+                            if os.path.splitext(entry.name)[1].lower() in INSTALLER_EXTS:
+                                inst_bytes += entry.stat().st_size
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+
+    return {
+        "temp": (temp_bytes, temp_dirs),
+        "browser": (browser_bytes, browser_dirs),
+        "installers": (inst_bytes, [downloads] if os.path.isdir(downloads) else []),
+    }
 
 
 def _norm(p: str | Path) -> str:

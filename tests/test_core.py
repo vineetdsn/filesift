@@ -109,8 +109,25 @@ def test_history_and_cache_helpers():
     assert hist.recent_scans() == []
 
 
+def test_quick_dir_stats_and_cache_estimate():
+    from filesift.scanner import estimate_windows_caches, quick_dir_stats
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        (tmp / "a.bin").write_bytes(b"x" * 100)
+        sub = tmp / "sub"
+        sub.mkdir()
+        (sub / "b.bin").write_bytes(b"y" * 250)
+        total_b, cnt = quick_dir_stats(str(tmp))
+        assert total_b == 350 and cnt == 2
+        est = estimate_windows_caches()
+        assert set(est.keys()) == {"temp", "browser", "installers"}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     test_scan_duplicates_and_classify()
     test_store_migration()
     test_history_and_cache_helpers()
+    test_quick_dir_stats_and_cache_estimate()
     print("ALL OK")
