@@ -344,6 +344,27 @@ def build_stylesheet(p: Palette) -> str:
         padding: 6px 10px;
         font-size: 12px;
     }}
+    QMenu {{
+        background: {p.panel};
+        color: {p.text};
+        border: 1px solid {p.panel_border};
+        border-radius: 10px;
+        padding: 6px;
+    }}
+    QMenu::item {{
+        padding: 7px 14px;
+        border-radius: 6px;
+        background: transparent;
+    }}
+    QMenu::item:selected {{
+        background: {p.nav_hover};
+        color: {p.text};
+    }}
+    QMenu::separator {{
+        height: 1px;
+        background: {p.panel_border};
+        margin: 4px 8px;
+    }}
     """
 
 
