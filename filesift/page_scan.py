@@ -182,6 +182,9 @@ class DirectoryTargetCard(QFrame):
 
         self._est_lbl = QLabel(est_str)
         self._est_lbl.setProperty("kind", "muted")
+        self._est_lbl.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self._est_lbl.setMinimumWidth(120)
+        self._est_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         lay.addWidget(self._est_lbl)
 
         change_btn = PillButton("Browse…")
@@ -393,6 +396,8 @@ class ScanPage(QWidget):
         self._hdr_more = PillButton("…")
         self._hdr_more.setFixedSize(38, 36)
         self._hdr_more.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._hdr_more.setToolTip("More scan options")
+        self._hdr_more.clicked.connect(lambda: self._show_more_menu(self._hdr_more))
 
         self._start_top = PillButton("Scan & Clean", primary=True)
         self._start_top.setFixedHeight(36)
@@ -495,15 +500,16 @@ class ScanPage(QWidget):
         gt_f.setBold(True)
         guide_title.setFont(gt_f)
 
-        guide_sub = QLabel("FileSift inspects these folders for exact duplicates, burst photos, and caches.")
+        guide_sub = QLabel("Folders inspected for duplicates & clutter.")
         guide_sub.setProperty("kind", "muted")
 
         guide_row.addWidget(guide_title)
         guide_row.addWidget(guide_sub)
         guide_row.addStretch(1)
 
-        self._target_summary_badge = QLabel("2 Directories Active • ~13.2 GB Scannable")
+        self._target_summary_badge = QLabel("2 Directories Active • Scannable")
         self._target_summary_badge.setProperty("kind", "tag-badge")
+        self._target_summary_badge.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
         guide_row.addWidget(self._target_summary_badge)
         pt_lay.addLayout(guide_row)
 
@@ -695,6 +701,8 @@ class ScanPage(QWidget):
         self._bottom_more = PillButton("…")
         self._bottom_more.setFixedSize(36, 32)
         self._bottom_more.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._bottom_more.setToolTip("More scan options")
+        self._bottom_more.clicked.connect(lambda: self._show_more_menu(self._bottom_more))
 
         self._stage = QLabel("Ready to sift — Choose targets and start scan.")
         self._stage.setProperty("kind", "muted")
@@ -734,6 +742,35 @@ class ScanPage(QWidget):
         self._btn_targets.setChecked(idx == 0)
         self._btn_vault.setChecked(idx == 1)
         self._btn_engines.setChecked(idx == 2)
+
+    def _show_more_menu(self, anchor: QPushButton) -> None:
+        import os
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        menu = QMenu(self)
+        act_refresh = menu.addAction("Refresh Cache & Folder Estimates")
+        act_add = menu.addAction("Add Folder or External Drive…")
+        act_vault = menu.addAction("Open Safe Isolation Vault")
+        menu.addSeparator()
+        act_reset = menu.addAction("Reset Targets to Defaults")
+
+        chosen = menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+        if chosen == act_refresh:
+            self._refresh_estimates()
+        elif chosen == act_add:
+            self._browse_new_target()
+        elif chosen == act_vault:
+            vdir = self.ctx.settings.vault_dir
+            vdir.mkdir(parents=True, exist_ok=True)
+            if os.name == "nt":
+                os.startfile(str(vdir))
+            else:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(vdir)))
+        elif chosen == act_reset:
+            defaults = [str(p) for p in (Path.home() / "Pictures", Path.home() / "Downloads") if p.exists()]
+            self.set_targets(defaults)
+            self._refresh_estimates()
 
     # ----- Directory Target Card Management -----
     def add_target(self, path_str: str) -> None:
@@ -790,6 +827,7 @@ class ScanPage(QWidget):
             self._target_summary_badge.setText(f"{cnt} Directories Active • {human_size(total_b)} Scannable")
         else:
             self._target_summary_badge.setText(f"{cnt} Directories Active • Scannable")
+        self._target_summary_badge.adjustSize()
 
     def _refresh_estimates(self) -> None:
         if self._probe_worker and self._probe_worker.isRunning():
