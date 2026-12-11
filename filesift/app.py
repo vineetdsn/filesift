@@ -123,10 +123,7 @@ class MainWindow(QMainWindow):
             self._show_page("cleanup")
 
     def closeEvent(self, event) -> None:
-        worker = getattr(self._scan_page, "_worker", None)
-        if worker and worker.isRunning():
-            worker.cancel()
-            worker.wait(3000)
+        self._scan_page.stop_workers()
         event.accept()
 
 

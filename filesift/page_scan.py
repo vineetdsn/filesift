@@ -3,19 +3,36 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QThread, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QHBoxLayout,
-                               QLabel, QProgressBar, QPushButton, QScrollArea,
-                               QSizePolicy, QSlider, QStackedWidget,
-                               QVBoxLayout, QWidget)
+                               QLabel, QMenu, QProgressBar, QPushButton,
+                               QScrollArea, QSizePolicy, QSlider,
+                               QStackedWidget, QVBoxLayout, QWidget)
 
-from . import icons, presenters, textextract, theme
+from . import icons, presenters, scanner, textextract, theme
 from .context import AppContext
+from .models import human_size
 from .pipeline import ScanOptions
 from .widgets import (Card, CategoryBentoCard, ListRow, PillButton,
                       SquircleBadge, ToggleSwitch)
 from .worker import ScanWorker
+
+
+class _ProbeWorker(QThread):
+    """Lightweight background probe for directory sizes and Windows cache estimates."""
+    ready = Signal(dict, dict)
+
+    def __init__(self, paths: list[str], parent=None):
+        super().__init__(parent)
+        self._paths = list(paths)
+
+    def run(self) -> None:
+        dir_stats: dict[str, tuple[int, int]] = {}
+        for p in self._paths:
+            dir_stats[p] = scanner.quick_dir_stats(p, max_items=8000)
+        caches = scanner.estimate_windows_caches()
+        self.ready.emit(dir_stats, caches)
 
 
 class CentralTabButton(QPushButton):
@@ -114,22 +131,19 @@ class DirectoryTargetCard(QFrame):
             icon_name = "image"
             friendly_name = "Pictures & Photos Library"
             badges = [("Photo Similarity Active", "micro-badge"), ("Burst Grouping", "tag-badge")]
-            est_str = "3.8 GB • 2,418 items"
         elif "download" in p_lower:
             icon_name = "download"
             friendly_name = "Downloads & Inbound Packages"
             badges = [("Caches & Installers", "micro-badge"), ("SHA-256 Exact", "tag-badge")]
-            est_str = "9.4 GB • 412 items"
         elif "document" in p_lower or "doc" in p_lower:
             icon_name = "file"
             friendly_name = "Documents & Workspace"
             badges = [("OCR & PDF Text", "micro-badge"), ("SHA-256", "tag-badge")]
-            est_str = "1.2 GB • 850 items"
         else:
             icon_name = "folder"
             friendly_name = Path(path_str).name or path_str
             badges = [("Custom Directory", "micro-badge"), ("Deep Sift", "tag-badge")]
-            est_str = "Ready to scan"
+        est_str = "Calculating…"
 
         self._badge = SquircleBadge(icon_name, size=40, icon_size=20, parent=self)
         lay.addWidget(self._badge)
@@ -166,9 +180,9 @@ class DirectoryTargetCard(QFrame):
         info_col.addWidget(self._path_lbl)
         lay.addLayout(info_col, 1)
 
-        est_lbl = QLabel(est_str)
-        est_lbl.setProperty("kind", "muted")
-        lay.addWidget(est_lbl)
+        self._est_lbl = QLabel(est_str)
+        self._est_lbl.setProperty("kind", "muted")
+        lay.addWidget(self._est_lbl)
 
         change_btn = PillButton("Browse…")
         change_btn.setFixedHeight(30)
@@ -192,6 +206,9 @@ class DirectoryTargetCard(QFrame):
         self._path_lbl.setText(fm.elidedText(new_path, Qt.TextElideMode.ElideMiddle, 380))
         self._path_lbl.setToolTip(new_path)
         self.update()
+
+    def set_estimate(self, total_bytes: int, count: int) -> None:
+        self._est_lbl.setText(f"{human_size(total_bytes)} • {count:,} items")
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
@@ -334,6 +351,9 @@ class ScanPage(QWidget):
         super().__init__(parent)
         self.ctx = ctx
         self._worker: ScanWorker | None = None
+        self._probe_worker: _ProbeWorker | None = None
+        self._dir_stats: dict[str, tuple[int, int]] = {}
+        self._cache_est: dict[str, tuple[int, list[str]]] = {}
         self._target_cards: list[DirectoryTargetCard] = []
         self._prot_cards: list[ProtectedVaultCard] = []
 
@@ -374,7 +394,7 @@ class ScanPage(QWidget):
         self._hdr_more.setFixedSize(38, 36)
         self._hdr_more.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self._start_top = PillButton("Clean 27.4 GB", primary=True)
+        self._start_top = PillButton("Scan & Clean", primary=True)
         self._start_top.setFixedHeight(36)
         theme.add_glow(self._start_top)
         self._start_top.clicked.connect(self.start_scan)
@@ -391,32 +411,34 @@ class ScanPage(QWidget):
         root.addWidget(sep)
 
         # =====================================================================
-        # 2. TOP 3 BENTO CARDS (Xcode Caches | Chrome Cache | Orphaned Installers)
+        # 2. TOP 3 BENTO CARDS (Temp & App Caches | Browser Caches | Orphaned Installers)
         # =====================================================================
         bento_row = QHBoxLayout()
         bento_row.setSpacing(14)
 
         self._bento_caches = CategoryBentoCard(
-            "xcode",
-            "Xcode Caches",
-            "14.2 GB",
+            "cleanup",
+            "Temp & App Caches",
+            "—",
             checked=True,
             parent=self,
         )
         self._bento_photos = CategoryBentoCard(
             "browser",
-            "Chrome Cache",
-            "3.8 GB",
+            "Browser Caches",
+            "—",
             checked=True,
             parent=self,
         )
         self._bento_installers = CategoryBentoCard(
             "download",
             "Orphaned Installers",
-            "9.4 GB",
+            "—",
             checked=True,
             parent=self,
         )
+        for bc in (self._bento_caches, self._bento_photos, self._bento_installers):
+            bc.toggled.connect(self._update_clean_total)
 
         bento_row.addWidget(self._bento_caches)
         bento_row.addWidget(self._bento_photos)
@@ -667,7 +689,7 @@ class ScanPage(QWidget):
         f_cl.setPointSize(11)
         cleanable_lbl.setFont(f_cl)
 
-        self._item_badge = QLabel("27.4 GB")
+        self._item_badge = QLabel("Estimating…")
         self._item_badge.setProperty("kind", "cleanable-badge")
 
         self._bottom_more = PillButton("…")
@@ -696,7 +718,7 @@ class ScanPage(QWidget):
         self._cancel.setVisible(False)
         self._cancel.clicked.connect(self._cancel_scan)
 
-        self._start = PillButton("Clean 27.4 GB", primary=True)
+        self._start = PillButton("Scan & Clean", primary=True)
         self._start.setFixedHeight(38)
         theme.add_glow(self._start)
         self._start.clicked.connect(self.start_scan)
@@ -704,6 +726,8 @@ class ScanPage(QWidget):
         bottom_bar.addWidget(self._cancel)
         bottom_bar.addWidget(self._start)
         root.addLayout(bottom_bar)
+
+        self._refresh_estimates()
 
     def _switch_central_tab(self, idx: int) -> None:
         self._panel_stack.setCurrentIndex(idx)
@@ -761,7 +785,47 @@ class ScanPage(QWidget):
 
     def _update_target_summary(self) -> None:
         cnt = len(self._target_cards)
-        self._target_summary_badge.setText(f"{cnt} Directories Active • Scannable")
+        total_b = sum(self._dir_stats.get(c.path(), (0, 0))[0] for c in self._target_cards)
+        if total_b > 0:
+            self._target_summary_badge.setText(f"{cnt} Directories Active • {human_size(total_b)} Scannable")
+        else:
+            self._target_summary_badge.setText(f"{cnt} Directories Active • Scannable")
+
+    def _refresh_estimates(self) -> None:
+        if self._probe_worker and self._probe_worker.isRunning():
+            return
+        paths = [c.path() for c in self._target_cards]
+        self._probe_worker = _ProbeWorker(paths, self)
+        self._probe_worker.ready.connect(self._on_probe_ready)
+        self._probe_worker.start()
+
+    def _on_probe_ready(self, dir_stats: dict, caches: dict) -> None:
+        self._dir_stats.update(dir_stats)
+        self._cache_est = caches
+        for card in self._target_cards:
+            if card.path() in self._dir_stats:
+                b, cnt = self._dir_stats[card.path()]
+                card.set_estimate(b, cnt)
+        self._update_target_summary()
+
+        self._bento_caches.set_stat(human_size(caches.get("temp", (0, []))[0]))
+        self._bento_photos.set_stat(human_size(caches.get("browser", (0, []))[0]))
+        self._bento_installers.set_stat(human_size(caches.get("installers", (0, []))[0]))
+        self._update_clean_total()
+
+    def _update_clean_total(self, _checked: bool = True) -> None:
+        total = 0
+        if self._bento_caches.is_checked():
+            total += self._cache_est.get("temp", (0, []))[0]
+        if self._bento_photos.is_checked():
+            total += self._cache_est.get("browser", (0, []))[0]
+        if self._bento_installers.is_checked():
+            total += self._cache_est.get("installers", (0, []))[0]
+        lbl = human_size(total)
+        self._item_badge.setText(lbl)
+        cta = f"Clean {lbl}" if total > 0 else "Scan & Clean"
+        self._start.setText(cta)
+        self._start_top.setText(cta)
 
     # ----- Protected Vault Card Management -----
     def _add_prot_card(self, path_str: str) -> None:
@@ -796,11 +860,25 @@ class ScanPage(QWidget):
     # ----- Scan Process -----
     def start_scan(self) -> None:
         roots = [c.path() for c in self._target_cards]
+        seen = {r.rstrip("\\/").lower() for r in roots}
+        extra_keys = []
+        if self._bento_caches.is_checked():
+            extra_keys.append("temp")
+        if self._bento_photos.is_checked():
+            extra_keys.append("browser")
+        if self._bento_installers.is_checked():
+            extra_keys.append("installers")
+        for key in extra_keys:
+            for d in self._cache_est.get(key, (0, []))[1]:
+                norm = d.rstrip("\\/").lower()
+                if norm not in seen:
+                    seen.add(norm)
+                    roots.append(d)
         if not roots:
             self._stage.setText("Please add at least one folder to scan.")
             return
         prot = [c.path() for c in self._prot_cards]
-        self.ctx.settings.set_list("scan_roots", roots)
+        self.ctx.settings.set_list("scan_roots", [c.path() for c in self._target_cards])
         self.ctx.settings.set_list("protected_dirs", prot)
         opts = ScanOptions(
             roots=roots,
@@ -820,6 +898,13 @@ class ScanPage(QWidget):
         self._bar.setRange(0, 0)
         self._stage.setText("Scanning directories…")
         self._worker.start()
+
+    def stop_workers(self) -> None:
+        if self._worker and self._worker.isRunning():
+            self._worker.cancel()
+            self._worker.wait(3000)
+        if self._probe_worker and self._probe_worker.isRunning():
+            self._probe_worker.wait(2000)
 
     def _cancel_scan(self) -> None:
         if self._worker:
@@ -845,7 +930,7 @@ class ScanPage(QWidget):
     def _on_done(self, result) -> None:
         self._reset()
         stats = presenters.scan_stats(result)
-        reclaim_str = presenters.format_bytes(stats.reclaimable_bytes)
+        reclaim_str = human_size(stats.reclaimable)
         self._item_badge.setText(reclaim_str)
         self._start.setText(f"Clean {reclaim_str}")
         self._start_top.setText(f"Clean {reclaim_str}")
