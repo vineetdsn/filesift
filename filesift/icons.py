@@ -235,16 +235,26 @@ class _LineIconEngine(QIconEngine):
             painter.drawLine(QPointF(6 * sx, 14 * sy), QPointF(11.5 * sx, 5 * sy))
 
         elif n == "moon":
+            # Smooth minimalist crescent moon
             path = QPainterPath()
-            path.moveTo(18 * sx, 13 * sy)
-            path.arcTo(QRectF(5 * sx, 3.5 * sy, 15 * sx, 17 * sy), -45, 270)
-            path.arcTo(QRectF(8 * sx, 5.5 * sy, 12 * sx, 13 * sy), 180, -180)
+            outer = QRectF(4.5 * sx, 4.5 * sy, 15 * sx, 15 * sy)
+            inner = QRectF(9.5 * sx, 3.0 * sy, 12.5 * sx, 12.5 * sy)
+            path.arcMoveTo(outer, 65)
+            path.arcTo(outer, 65, 230)
+            path.arcTo(inner, 250, -145)
+            path.closeSubpath()
             painter.drawPath(path)
 
         elif n == "sun":
-            painter.drawEllipse(QRectF(8 * sx, 8 * sy, 8 * sx, 8 * sy))
-            for dx, dy in [(12, 3), (12, 21), (3, 12), (21, 12), (5.5, 5.5), (18.5, 18.5), (18.5, 5.5), (5.5, 18.5)]:
-                painter.drawPoint(QPointF(dx * sx, dy * sy))
+            # Crisp sun with 8 balanced radial rays
+            painter.drawEllipse(QRectF(8.0 * sx, 8.0 * sy, 8.0 * sx, 8.0 * sy))
+            for ang in range(0, 360, 45):
+                rad = math.radians(ang)
+                x1 = (12.0 + 5.8 * math.cos(rad)) * sx
+                y1 = (12.0 + 5.8 * math.sin(rad)) * sy
+                x2 = (12.0 + 8.6 * math.cos(rad)) * sx
+                y2 = (12.0 + 8.6 * math.sin(rad)) * sy
+                painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
 
         painter.restore()
 

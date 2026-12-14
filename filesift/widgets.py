@@ -421,16 +421,33 @@ class ThemeSegmentedPill(QWidget):
         f.setPointSize(9)
         f.setBold(True)
         p.setFont(f)
+        fm = p.fontMetrics()
 
-        # Light label
-        light_col = QColor(pal.text) if self._mode == "light" else QColor(pal.text_muted)
+        # Draw Light segment: [sun vector icon] Light
+        light_active = self._mode == "light"
+        light_col = QColor(pal.text) if light_active else QColor(pal.text_muted)
+        sun_col = pal.accent if light_active else pal.text_muted
+        sun_pm = icons.icon("sun", sun_col).pixmap(QSize(14, 14))
+        lw = sun_pm.width() + 6 + fm.horizontalAdvance("Light")
+        lx = 3.0 + (seg_w - lw) / 2.0
+        ly = 3.0 + (seg_h - sun_pm.height()) / 2.0
+        p.drawPixmap(QPointF(lx, ly), sun_pm)
         p.setPen(light_col)
-        p.drawText(QRectF(3.0, 3.0, seg_w, seg_h), Qt.AlignmentFlag.AlignCenter, "☀️ Light")
+        p.drawText(QRectF(lx + sun_pm.width() + 6.0, 3.0, seg_w, seg_h),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "Light")
 
-        # Dark label
-        dark_col = QColor(pal.text) if self._mode == "dark" else QColor(pal.text_muted)
+        # Draw Dark segment: [moon vector icon] Dark
+        dark_active = self._mode == "dark"
+        dark_col = QColor(pal.text) if dark_active else QColor(pal.text_muted)
+        moon_col = pal.accent if dark_active else pal.text_muted
+        moon_pm = icons.icon("moon", moon_col).pixmap(QSize(14, 14))
+        dw = moon_pm.width() + 6 + fm.horizontalAdvance("Dark")
+        dx = 3.0 + seg_w + (seg_w - dw) / 2.0
+        dy = 3.0 + (seg_h - moon_pm.height()) / 2.0
+        p.drawPixmap(QPointF(dx, dy), moon_pm)
         p.setPen(dark_col)
-        p.drawText(QRectF(3.0 + seg_w, 3.0, seg_w, seg_h), Qt.AlignmentFlag.AlignCenter, "🌙 Dark")
+        p.drawText(QRectF(dx + moon_pm.width() + 6.0, 3.0, seg_w, seg_h),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "Dark")
 
 
 class WindowDots(QWidget):
