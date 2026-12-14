@@ -407,7 +407,10 @@ class FolderBreakdownView(QWidget):
                 row.open_requested.connect(self.folder_selected.emit)
                 row.scan_requested.connect(self.scan_folder_requested.emit)
                 self._rows_lay.addWidget(row)
+                row.show()
         self._rows_lay.addStretch(1)
+        self._rows_lay.activate()
+        self._rows_host.updateGeometry()
 
     def _clear_rows(self) -> None:
         while self._rows_lay.count():
