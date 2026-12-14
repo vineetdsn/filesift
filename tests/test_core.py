@@ -125,9 +125,36 @@ def test_quick_dir_stats_and_cache_estimate():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_analyze_folder_tree():
+    from filesift.scanner import analyze_folder_tree
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        big = tmp / "big_dir"
+        big.mkdir()
+        (big / "file1.bin").write_bytes(b"a" * 500)
+        sub = big / "nested"
+        sub.mkdir()
+        (sub / "file2.bin").write_bytes(b"b" * 300)
+
+        small = tmp / "small_dir"
+        small.mkdir()
+        (small / "tiny.bin").write_bytes(b"c" * 50)
+        (tmp / "root.txt").write_bytes(b"d" * 100)
+
+        tree = analyze_folder_tree(str(tmp), max_depth=2)
+        assert tree.size == 950
+        assert tree.item_count == 4
+        assert tree.children[0].name == "big_dir" and tree.children[0].size == 800
+        assert tree.children[0].children[0].name == "Loose Files"
+        assert tree.children[0].children[1].name == "nested"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     test_scan_duplicates_and_classify()
     test_store_migration()
     test_history_and_cache_helpers()
     test_quick_dir_stats_and_cache_estimate()
+    test_analyze_folder_tree()
     print("ALL OK")

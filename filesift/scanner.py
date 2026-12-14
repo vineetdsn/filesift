@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -84,6 +85,129 @@ def estimate_windows_caches() -> dict[str, tuple[int, list[str]]]:
         "browser": (browser_bytes, browser_dirs),
         "installers": (inst_bytes, [downloads] if os.path.isdir(downloads) else []),
     }
+
+
+@dataclass
+class DirNode:
+    """Folder or aggregated file bucket node for storage breakdown visualization."""
+    name: str
+    path: str
+    size: int = 0
+    item_count: int = 0
+    is_dir: bool = True
+    children: list["DirNode"] = field(default_factory=list)
+
+
+def _subtree_size(path: str, cancel: Callable[[], bool] | None = None) -> tuple[int, int]:
+    """Return (total_bytes, file_count) recursively, skipping symlinks/junctions."""
+    total = 0
+    count = 0
+    stack = [path]
+    while stack:
+        if cancel and cancel():
+            break
+        cur = stack.pop()
+        try:
+            it = os.scandir(cur)
+        except OSError:
+            continue
+        with it:
+            for entry in it:
+                try:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name.lower() in {"$recycle.bin", "system volume information"}:
+                            continue
+                        stack.append(entry.path)
+                    elif entry.is_file(follow_symlinks=False):
+                        total += entry.stat().st_size
+                        count += 1
+                except OSError:
+                    continue
+    return total, count
+
+
+def analyze_folder_tree(
+    root_path: str,
+    max_depth: int = 2,
+    max_children: int = 12,
+    cancel: Callable[[], bool] | None = None,
+) -> DirNode:
+    """Build a size-sorted folder tree up to max_depth levels for visualization."""
+    root_name = Path(root_path).name or root_path.rstrip("\\/")
+    root_node = DirNode(name=root_name, path=root_path, is_dir=True)
+
+    def _build(node: DirNode, depth: int) -> None:
+        if cancel and cancel():
+            return
+        direct_files_size = 0
+        direct_files_cnt = 0
+        sub_nodes: list[DirNode] = []
+
+        try:
+            it = os.scandir(node.path)
+        except OSError:
+            return
+        with it:
+            for entry in it:
+                if cancel and cancel():
+                    return
+                try:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name.lower() in {"$recycle.bin", "system volume information"}:
+                            continue
+                        if depth < max_depth:
+                            child = DirNode(name=entry.name, path=entry.path, is_dir=True)
+                            _build(child, depth + 1)
+                        else:
+                            sz, cnt = _subtree_size(entry.path, cancel)
+                            child = DirNode(
+                                name=entry.name, path=entry.path,
+                                size=sz, item_count=cnt, is_dir=True,
+                            )
+                        if child.size > 0 or child.item_count > 0:
+                            sub_nodes.append(child)
+                    elif entry.is_file(follow_symlinks=False):
+                        direct_files_size += entry.stat().st_size
+                        direct_files_cnt += 1
+                except OSError:
+                    continue
+
+        if direct_files_size > 0 or direct_files_cnt > 0:
+            sub_nodes.append(DirNode(
+                name="Loose Files",
+                path=node.path,
+                size=direct_files_size,
+                item_count=direct_files_cnt,
+                is_dir=False,
+            ))
+
+        sub_nodes.sort(key=lambda n: n.size, reverse=True)
+        node.size = sum(c.size for c in sub_nodes)
+        node.item_count = sum(c.item_count for c in sub_nodes)
+
+        if len(sub_nodes) > max_children:
+            head = sub_nodes[: max_children - 1]
+            tail = sub_nodes[max_children - 1 :]
+            other_sz = sum(c.size for c in tail)
+            other_cnt = sum(c.item_count for c in tail)
+            if other_sz > 0:
+                head.append(DirNode(
+                    name=f"Other ({len(tail)} items)",
+                    path=node.path,
+                    size=other_sz,
+                    item_count=other_cnt,
+                    is_dir=False,
+                ))
+            node.children = head
+        else:
+            node.children = sub_nodes
+
+    _build(root_node, 1)
+    return root_node
 
 
 def _norm(p: str | Path) -> str:
