@@ -125,10 +125,11 @@ def detect_drives() -> list[DriveInfo]:
 
 
 class _SummaryMetricCard(Card):
-    """Compact bento metric card for storage totals."""
+    """Compact bento metric card for storage totals with semantic color coding."""
 
-    def __init__(self, icon_name: str, title: str, value: str, parent=None):
+    def __init__(self, icon_name: str, title: str, value: str, role: str = "", parent=None):
         super().__init__("content", parent)
+        self._role = role
         self.setFixedHeight(98)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
@@ -152,9 +153,24 @@ class _SummaryMetricCard(Card):
         self._val.setFont(vf)
         self._val.setProperty("kind", "bento-stat")
         lay.addWidget(self._val)
+        self._apply_role_color()
+
+    def _apply_role_color(self) -> None:
+        pal = theme.current()
+        is_light = pal.name == "light"
+        if self._role == "used":
+            col = "#D97706" if is_light else "#E0A96D"
+        elif self._role == "free":
+            col = "#16A34A" if is_light else "#98C379"
+        elif self._role == "total":
+            col = "#2563EB" if is_light else "#61AFEF"
+        else:
+            col = pal.text
+        self._val.setStyleSheet(f"color: {col}; font-weight: 600;")
 
     def set_value(self, value: str) -> None:
         self._val.setText(value)
+        self._apply_role_color()
 
 
 class DriveUsageCard(Card):
@@ -204,17 +220,29 @@ class DriveUsageCard(Card):
         title_h.addStretch(1)
 
         pct = (info.used / info.total * 100.0) if info.total > 0 else 0.0
-        sub_lbl = QLabel(
-            f"{human_size(info.used)} used of {human_size(info.total)} "
-            f"({pct:.0f}%)  •  {human_size(info.free)} free"
-        )
-        sub_lbl.setProperty("kind", "muted")
+        is_light = theme.current().name == "light"
+        used_col = "#D97706" if is_light else "#E0A96D"
+        free_col = "#16A34A" if is_light else "#98C379"
+        tot_col = "#2563EB" if is_light else "#61AFEF"
+
+        stats_h = QHBoxLayout()
+        stats_h.setSpacing(14)
+        for col_hex, txt in (
+            (used_col, f"● Used: {human_size(info.used)} ({pct:.0f}%)"),
+            (free_col, f"● Free: {human_size(info.free)}"),
+            (tot_col, f"● Total: {human_size(info.total)}"),
+        ):
+            lbl = QLabel(txt)
+            lbl.setStyleSheet(f"color: {col_hex}; font-size: 11px; font-weight: 600;")
+            stats_h.addWidget(lbl)
+        stats_h.addStretch(1)
 
         info_col.addLayout(title_h)
-        info_col.addWidget(sub_lbl)
+        info_col.addLayout(stats_h)
         top_row.addLayout(info_col, 1)
 
-        explore_btn = PillButton("Explore")
+        explore_btn = PillButton("Sunburst ›")
+        explore_btn.setToolTip("Open Hybrid Sunburst & Ranked Folder Breakdown")
         explore_btn.setFixedHeight(32)
         explore_btn.clicked.connect(lambda: self.explore_requested.emit(self._info.root))
         top_row.addWidget(explore_btn)
@@ -281,6 +309,12 @@ class StoragePage(QWidget):
         refresh_btn.setFixedHeight(36)
         refresh_btn.clicked.connect(self.refresh)
         top_bar.addWidget(refresh_btn)
+
+        self._hybrid_btn = PillButton("Hybrid Diagram", primary=True)
+        self._hybrid_btn.setFixedHeight(36)
+        self._hybrid_btn.setToolTip("Open Sunburst + Ranked Folder Breakdown for primary drive")
+        self._hybrid_btn.clicked.connect(self._open_primary_breakdown)
+        top_bar.addWidget(self._hybrid_btn)
         root.addLayout(top_bar)
 
         sep = QFrame()
@@ -299,10 +333,10 @@ class StoragePage(QWidget):
 
         summary_row = QHBoxLayout()
         summary_row.setSpacing(14)
-        self._card_count = _SummaryMetricCard("disk", "Connected Drives", "0", self)
-        self._card_total = _SummaryMetricCard("cards", "Total Capacity", "0 B", self)
-        self._card_used = _SummaryMetricCard("scan", "Used Storage", "0 B", self)
-        self._card_free = _SummaryMetricCard("shield", "Available Free", "0 B", self)
+        self._card_count = _SummaryMetricCard("disk", "Connected Drives", "0", "", self)
+        self._card_total = _SummaryMetricCard("cards", "Total Capacity", "0 B", "total", self)
+        self._card_used = _SummaryMetricCard("scan", "Used Storage", "0 B", "used", self)
+        self._card_free = _SummaryMetricCard("shield", "Available Free", "0 B", "free", self)
         for c in (self._card_count, self._card_total, self._card_used, self._card_free):
             summary_row.addWidget(c)
         dp_lay.addLayout(summary_row)
@@ -330,6 +364,11 @@ class StoragePage(QWidget):
         self._stack.addWidget(self._breakdown)
 
         self.refresh()
+
+    def _open_primary_breakdown(self) -> None:
+        drives = detect_drives()
+        if drives:
+            self.explore_folder(drives[0].root)
 
     def stop_workers(self) -> None:
         if self._tree_worker and self._tree_worker.isRunning():
