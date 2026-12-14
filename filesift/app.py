@@ -124,6 +124,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._scan_page.stop_workers()
+        self._storage_page.stop_workers()
         event.accept()
 
 

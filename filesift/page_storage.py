@@ -8,15 +8,39 @@ import string
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, QThread, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QScrollArea,
-                               QSizePolicy, QVBoxLayout, QWidget)
+                               QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import icons, theme
+from . import icons, scanner, theme
 from .context import AppContext
 from .models import human_size
+from .storage_viz import FolderBreakdownView
 from .widgets import Card, PillButton, SquircleBadge, StorageGauge
+
+
+class _TreeWorker(QThread):
+    """Background worker for analyze_folder_tree."""
+    ready = Signal(object)
+
+    def __init__(self, path_str: str, parent=None):
+        super().__init__(parent)
+        self._path = path_str
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def run(self) -> None:
+        tree = scanner.analyze_folder_tree(
+            self._path,
+            max_depth=2,
+            max_children=12,
+            cancel=lambda: self._cancelled,
+        )
+        if not self._cancelled:
+            self.ready.emit(tree)
 
 
 @dataclass(frozen=True)
@@ -137,6 +161,7 @@ class DriveUsageCard(Card):
     """Nordic Zen card displaying a single drive's capacity, gauge, and scan actions."""
     add_target_requested = Signal(str)
     scan_drive_requested = Signal(str)
+    explore_requested = Signal(str)
 
     def __init__(self, info: DriveInfo, is_targeted: bool = False, parent=None):
         super().__init__("panel", parent)
@@ -189,6 +214,11 @@ class DriveUsageCard(Card):
         info_col.addWidget(sub_lbl)
         top_row.addLayout(info_col, 1)
 
+        explore_btn = PillButton("Explore")
+        explore_btn.setFixedHeight(32)
+        explore_btn.clicked.connect(lambda: self.explore_requested.emit(self._info.root))
+        top_row.addWidget(explore_btn)
+
         add_btn = PillButton("In Targets" if is_targeted else "+ Add Target")
         add_btn.setFixedHeight(32)
         add_btn.setEnabled(not is_targeted)
@@ -221,6 +251,7 @@ class StoragePage(QWidget):
     def __init__(self, ctx: AppContext, parent=None):
         super().__init__(parent)
         self.ctx = ctx
+        self._tree_worker: _TreeWorker | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 20, 28, 20)
@@ -239,7 +270,7 @@ class StoragePage(QWidget):
         ptf.setWeight(QFont.Weight.DemiBold)
         page_title.setFont(ptf)
 
-        page_desc = QLabel("Inspect connected drives, free capacity, and launch full-volume duplicate scans.")
+        page_desc = QLabel("Inspect connected drives, explore folder space usage, and launch volume scans.")
         page_desc.setProperty("kind", "muted")
 
         title_box.addWidget(page_title)
@@ -257,7 +288,15 @@ class StoragePage(QWidget):
         sep.setProperty("kind", "separator")
         root.addWidget(sep)
 
-        # Summary Bento Row
+        self._stack = QStackedWidget(self)
+        root.addWidget(self._stack, 1)
+
+        # Page 0: Drives Overview
+        drives_page = QWidget()
+        dp_lay = QVBoxLayout(drives_page)
+        dp_lay.setContentsMargins(0, 0, 0, 0)
+        dp_lay.setSpacing(14)
+
         summary_row = QHBoxLayout()
         summary_row.setSpacing(14)
         self._card_count = _SummaryMetricCard("disk", "Connected Drives", "0", self)
@@ -266,10 +305,9 @@ class StoragePage(QWidget):
         self._card_free = _SummaryMetricCard("shield", "Available Free", "0 B", self)
         for c in (self._card_count, self._card_total, self._card_used, self._card_free):
             summary_row.addWidget(c)
-        root.addLayout(summary_row)
+        dp_lay.addLayout(summary_row)
 
-        # Scrollable Drive Cards Container
-        scroll = QScrollArea(self)
+        scroll = QScrollArea(drives_page)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
@@ -281,9 +319,32 @@ class StoragePage(QWidget):
         self._list_lay.setSpacing(12)
 
         scroll.setWidget(self._list_host)
-        root.addWidget(scroll, 1)
+        dp_lay.addWidget(scroll, 1)
+        self._stack.addWidget(drives_page)
+
+        # Page 1: Interactive Folder Breakdown (Sunburst + Ranked Bars)
+        self._breakdown = FolderBreakdownView(self)
+        self._breakdown.back_to_drives.connect(lambda: self._stack.setCurrentIndex(0))
+        self._breakdown.folder_selected.connect(self.explore_folder)
+        self._breakdown.scan_folder_requested.connect(self.scan_drive_requested.emit)
+        self._stack.addWidget(self._breakdown)
 
         self.refresh()
+
+    def stop_workers(self) -> None:
+        if self._tree_worker and self._tree_worker.isRunning():
+            self._tree_worker.cancel()
+            self._tree_worker.wait(2000)
+
+    def explore_folder(self, path_str: str) -> None:
+        if not path_str:
+            return
+        self.stop_workers()
+        self._stack.setCurrentIndex(1)
+        self._breakdown.set_loading(path_str)
+        self._tree_worker = _TreeWorker(path_str, self)
+        self._tree_worker.ready.connect(self._breakdown.set_tree)
+        self._tree_worker.start()
 
     def refresh(self) -> None:
         while self._list_lay.count():
@@ -320,6 +381,7 @@ class StoragePage(QWidget):
                 card = DriveUsageCard(d, is_targeted=is_targeted, parent=self._list_host)
                 card.add_target_requested.connect(self.add_target_requested.emit)
                 card.scan_drive_requested.connect(self.scan_drive_requested.emit)
+                card.explore_requested.connect(self.explore_folder)
                 self._list_lay.addWidget(card)
 
         self._list_lay.addStretch(1)
