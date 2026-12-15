@@ -23,6 +23,7 @@ class ScanOptions:
     roots: list[str]
     protected_dirs: list[str] = field(default_factory=list)
     skip_dirs: list[str] = field(default_factory=list)
+    skip_names: list[str] = field(default_factory=list)
     similar: bool = True
     max_distance: int = 6
     use_text: bool = False  # OCR / PDF text (slower)
@@ -44,7 +45,7 @@ def run_scan(opts: ScanOptions, cache: Cache, progress: Progress | None = None,
         return bool(cancel and cancel())
 
     prog("Listing files", 0, 0)
-    files = walk(opts.roots, opts.protected_dirs, opts.skip_dirs, cancel)
+    files = walk(opts.roots, opts.protected_dirs, opts.skip_dirs, cancel, opts.skip_names)
     if cancelled():
         return ScanResult([], [])
 

@@ -151,10 +151,26 @@ def test_analyze_folder_tree():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_custom_skip_names():
+    from filesift.scanner import walk
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        (tmp / "keep.txt").write_bytes(b"ok")
+        skip_dir = tmp / "my_build_cache"
+        skip_dir.mkdir()
+        (skip_dir / "ignored.txt").write_bytes(b"no")
+        found = walk([str(tmp)], skip_names=["MY_BUILD_CACHE"])
+        names = [f.name for f in found]
+        assert "keep.txt" in names and "ignored.txt" not in names
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     test_scan_duplicates_and_classify()
     test_store_migration()
     test_history_and_cache_helpers()
     test_quick_dir_stats_and_cache_estimate()
     test_analyze_folder_tree()
+    test_custom_skip_names()
     print("ALL OK")

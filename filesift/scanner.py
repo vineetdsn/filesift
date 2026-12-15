@@ -228,14 +228,17 @@ def walk(
     protected_dirs: list[str] | None = None,
     skip_dirs: list[str] | None = None,
     cancel: Callable[[], bool] | None = None,
+    skip_names: Iterable[str] | None = None,
 ) -> list[FileInfo]:
     """Return every regular file under roots.
 
     protected_dirs: scanned but flagged protected (never suggested for deletion).
     skip_dirs: not scanned at all.
+    skip_names: extra folder names (case-insensitive) to skip.
     """
     protected = [_norm(p) for p in (protected_dirs or [])]
     skip = [_norm(p) for p in (skip_dirs or [])]
+    skip_name_set = SKIP_DIR_NAMES | {n.strip().lower() for n in (skip_names or []) if n.strip()}
     seen: set[str] = set()
     out: list[FileInfo] = []
     stack = [str(r) for r in roots]
@@ -255,7 +258,7 @@ def walk(
                     if entry.is_symlink():
                         continue
                     if entry.is_dir(follow_symlinks=False):
-                        if entry.name.lower() in SKIP_DIR_NAMES or entry.name.startswith("."):
+                        if entry.name.lower() in skip_name_set or entry.name.startswith("."):
                             continue
                         stack.append(entry.path)
                     elif entry.is_file(follow_symlinks=False):

@@ -921,6 +921,7 @@ class ScanPage(QWidget):
         opts = ScanOptions(
             roots=roots,
             protected_dirs=self.ctx.protected_dirs(),
+            skip_names=self.ctx.settings.get_list("custom_skip_names"),
             similar=self._similar.isChecked(),
             max_distance=self._distance.value(),
             use_text=self._text.isChecked(),
