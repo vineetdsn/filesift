@@ -67,6 +67,8 @@ class MainWindow(QMainWindow):
         self._storage_page.scan_drive_requested.connect(self._scan_drive)
         self._recents_page.rescan_requested.connect(self._rescan_roots)
         self._recents_page.new_scan_requested.connect(lambda: self._show_page("scan"))
+        self._dup_page.scan_requested.connect(lambda: self._show_page("scan"))
+        self._clean_page.scan_requested.connect(lambda: self._show_page("scan"))
         self._settings_page.theme_changed.connect(self._sidebar.apply_theme_mode)
 
         self._show_page("scan")

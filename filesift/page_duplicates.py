@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 from PySide6.QtCore import (QAbstractListModel, QEvent, QModelIndex, QPoint,
-                            QRect, QRectF, QSize, Qt)
+                            QRect, QRectF, QSize, Qt, Signal)
 from PySide6.QtGui import QColor, QFont, QImageReader, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QListView,
-                                QSplitter, QStyledItemDelegate,
+                                QSplitter, QStackedWidget, QStyledItemDelegate,
                                 QVBoxLayout, QWidget)
 
 from . import dialogs, fileops, presenters, theme
@@ -13,7 +13,7 @@ from .context import AppContext
 from .duplicates import KEEPER_RULES
 from .models import DupGroup, FileInfo
 from .selection import LAST_COPY_MSG, SelectionState, ToggleResult
-from .widgets import Card, PillButton, PreviewPanel
+from .widgets import Card, PillButton, PreviewPanel, SquircleBadge
 
 TILE_W = 168
 TILE_H = 196
@@ -126,9 +126,12 @@ class GroupDelegate(QStyledItemDelegate):
         if marked:
             painter.setPen(QPen(QColor(pal.danger), 1.5))
         else:
-            painter.setPen(QPen(QColor(pal.accent), 1))
+            painter.setPen(QPen(QColor(pal.accent), 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(r.adjusted(1, 1, -1, -1), theme.RADIUS_CONTROL, theme.RADIUS_CONTROL)
+        painter.drawRoundedRect(
+            QRectF(r.left() + 0.5, r.top() + 0.5, float(r.width()) - 1.0, float(r.height()) - 1.0),
+            float(theme.RADIUS_CONTROL), float(theme.RADIUS_CONTROL),
+        )
 
         thumb = r.adjusted(6, 6, -6, -(TILE_H - THUMB_H - 6))
         painter.setPen(Qt.PenStyle.NoPen)
@@ -152,7 +155,7 @@ class GroupDelegate(QStyledItemDelegate):
         if marked:
             painter.setBrush(QColor(pal.danger))
             badge_text = "DELETE"
-            badge_fg = QColor("#FFFFFF")
+            badge_fg = QColor("#FFFFFF") if pal.name == "light" else QColor(pal.on_accent)
         else:
             painter.setBrush(QColor(pal.accent))
             badge_text = "KEEP"
@@ -215,6 +218,8 @@ def _elide(text: str, width: int, painter: QPainter) -> str:
 
 
 class DuplicatesPage(QWidget):
+    scan_requested = Signal()
+
     def __init__(self, ctx: AppContext, parent=None):
         super().__init__(parent)
         self.ctx = ctx
@@ -293,7 +298,49 @@ class DuplicatesPage(QWidget):
         split.addWidget(self._preview)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 1)
-        lay.addWidget(split, 1)
+
+        empty_card = Card("panel", self)
+        ec_lay = QVBoxLayout(empty_card)
+        ec_lay.setContentsMargins(32, 48, 32, 48)
+        ec_lay.setSpacing(12)
+        ec_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        badge_row = QHBoxLayout()
+        badge_row.addStretch(1)
+        badge_row.addWidget(SquircleBadge("duplicates", size=48, icon_size=24, parent=empty_card))
+        badge_row.addStretch(1)
+
+        e_title = QLabel("No Duplicate Groups to Review")
+        etf = e_title.font()
+        etf.setPointSize(15)
+        etf.setBold(True)
+        e_title.setFont(etf)
+        e_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        e_sub = QLabel("Run a scan from File cards or Storage & Drives to detect exact and similar duplicates.")
+        e_sub.setProperty("kind", "muted")
+        e_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        go_btn = PillButton("Go to File Cards →", primary=True)
+        go_btn.setFixedHeight(36)
+        go_btn.clicked.connect(self.scan_requested.emit)
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        btn_row.addWidget(go_btn)
+        btn_row.addStretch(1)
+
+        ec_lay.addStretch(1)
+        ec_lay.addLayout(badge_row)
+        ec_lay.addWidget(e_title)
+        ec_lay.addWidget(e_sub)
+        ec_lay.addLayout(btn_row)
+        ec_lay.addStretch(1)
+
+        self._body_stack = QStackedWidget(self)
+        self._body_stack.addWidget(empty_card)
+        self._body_stack.addWidget(split)
+        self._body_stack.setCurrentIndex(0)
+        lay.addWidget(self._body_stack, 1)
 
         self._status = QLabel("")
         self._status.setProperty("kind", "muted")
@@ -304,6 +351,7 @@ class DuplicatesPage(QWidget):
         self._state = SelectionState(groups)
         self._model.set_state(self._state)
         self._thumbs.clear()
+        self._body_stack.setCurrentIndex(1 if groups else 0)
         self._update_summary()
 
     def _update_summary(self) -> None:

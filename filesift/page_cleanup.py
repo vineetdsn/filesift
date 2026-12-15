@@ -4,16 +4,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import (QAbstractListModel, QEvent, QModelIndex, QRect,
-                            QSize, Qt)
+                            QRectF, QSize, Qt, Signal)
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QHBoxLayout, QLabel,
-                                QListView, QSplitter, QStyle, QStyledItemDelegate,
-                                QVBoxLayout, QWidget)
+                                QListView, QSplitter, QStackedWidget, QStyle,
+                                QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from . import cleanup_logic, dialogs, fileops, presenters, theme
 from .context import AppContext
 from .models import FileInfo
-from .widgets import Card, PillButton, PreviewPanel
+from .widgets import Card, PillButton, PreviewPanel, SquircleBadge
 
 ROW_H = 68
 
@@ -70,10 +70,12 @@ class RowDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        row = option.rect.adjusted(8, 4, -8, -4)
-        painter.setPen(QPen(QColor(pal.panel_border), 1))
+        row_f = QRectF(float(option.rect.left()) + 8.5, float(option.rect.top()) + 4.5,
+                       float(option.rect.width()) - 17.0, float(option.rect.height()) - 9.0)
+        painter.setPen(QPen(QColor(pal.panel_border), 1.0))
         painter.setBrush(QColor(pal.panel))
-        painter.drawRoundedRect(row, theme.RADIUS_CONTROL, theme.RADIUS_CONTROL)
+        painter.drawRoundedRect(row_f, float(theme.RADIUS_CONTROL), float(theme.RADIUS_CONTROL))
+        row = option.rect.adjusted(8, 4, -8, -4)
 
         if bool(option.state & QStyle.StateFlag.State_Selected):
             painter.setPen(QPen(QColor(pal.accent), 1))
@@ -167,6 +169,8 @@ class RowDelegate(QStyledItemDelegate):
 
 
 class CleanupPage(QWidget):
+    scan_requested = Signal()
+
     def __init__(self, ctx: AppContext, parent=None):
         super().__init__(parent)
         self.ctx = ctx
@@ -264,7 +268,49 @@ class CleanupPage(QWidget):
         split.addWidget(self._preview)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 1)
-        lay.addWidget(split, 1)
+
+        empty_card = Card("panel", self)
+        ec_lay = QVBoxLayout(empty_card)
+        ec_lay.setContentsMargins(32, 48, 32, 48)
+        ec_lay.setSpacing(12)
+        ec_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        badge_row = QHBoxLayout()
+        badge_row.addStretch(1)
+        badge_row.addWidget(SquircleBadge("cleanup", size=48, icon_size=24, parent=empty_card))
+        badge_row.addStretch(1)
+
+        e_title = QLabel("No Files Analyzed Yet")
+        etf = e_title.font()
+        etf.setPointSize(15)
+        etf.setBold(True)
+        e_title.setFont(etf)
+        e_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        e_sub = QLabel("Run a scan to classify screenshots, old installers, and clutter for safe cleanup.")
+        e_sub.setProperty("kind", "muted")
+        e_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        go_btn = PillButton("Go to File Cards →", primary=True)
+        go_btn.setFixedHeight(36)
+        go_btn.clicked.connect(self.scan_requested.emit)
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        btn_row.addWidget(go_btn)
+        btn_row.addStretch(1)
+
+        ec_lay.addStretch(1)
+        ec_lay.addLayout(badge_row)
+        ec_lay.addWidget(e_title)
+        ec_lay.addWidget(e_sub)
+        ec_lay.addLayout(btn_row)
+        ec_lay.addStretch(1)
+
+        self._body_stack = QStackedWidget(self)
+        self._body_stack.addWidget(empty_card)
+        self._body_stack.addWidget(split)
+        self._body_stack.setCurrentIndex(0)
+        lay.addWidget(self._body_stack, 1)
 
         self._status = QLabel("")
         self._status.setProperty("kind", "muted")
@@ -274,6 +320,7 @@ class CleanupPage(QWidget):
     def load(self, files: list[FileInfo]) -> None:
         self._all = list(files)
         self._ticks.clear()
+        self._body_stack.setCurrentIndex(1 if self._all else 0)
         self._category.blockSignals(True)
         self._category.clear()
         self._category.addItem("All categories")
