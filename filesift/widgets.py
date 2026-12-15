@@ -97,8 +97,27 @@ class StatCard(Card):
         else:
             self._value.setStyleSheet(f"color: {pal.text}; font-weight: 600;")
 
+        self._label = label
         lay.addWidget(self._cap)
         lay.addWidget(self._value)
+        self._apply_value_color()
+
+    def _apply_value_color(self) -> None:
+        pal = theme.current()
+        low = self._label.lower()
+        if "reclaim" in low or "safe" in low:
+            accent_col = "#B45309" if pal.name == "light" else "#E0A96D"
+            self._value.setStyleSheet(f"color: {accent_col}; font-weight: 600;")
+        elif "duplicate" in low:
+            self._value.setStyleSheet("color: #D97706; font-weight: 600;")
+        else:
+            self._value.setStyleSheet(f"color: {pal.text}; font-weight: 600;")
+
+    def changeEvent(self, e) -> None:
+        from PySide6.QtCore import QEvent
+        if e.type() == QEvent.Type.StyleChange:
+            self._apply_value_color()
+        super().changeEvent(e)
 
     def set_value(self, text: str) -> None:
         self._value.setText(text)

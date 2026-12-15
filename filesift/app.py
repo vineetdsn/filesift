@@ -87,6 +87,8 @@ class MainWindow(QMainWindow):
     def _on_sidebar_theme(self, mode: str) -> None:
         self.ctx.settings.set("theme", mode)
         self._settings_page.refresh()
+        if self._storage_page._stack.currentIndex() == 0:
+            self._storage_page.refresh()
 
     def _add_drive_target(self, drive_root: str) -> None:
         self._scan_page.add_target(drive_root)
