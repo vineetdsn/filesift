@@ -23,6 +23,14 @@ CREATE TABLE IF NOT EXISTS scan_history (
     groups_count INTEGER NOT NULL,
     reclaimable INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cleanup_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    action TEXT NOT NULL,
+    file_count INTEGER NOT NULL,
+    total_bytes INTEGER NOT NULL,
+    sample_paths TEXT NOT NULL
+);
 """
 
 
@@ -159,4 +167,44 @@ class History:
 
     def clear(self) -> None:
         self.con.execute("DELETE FROM scan_history")
+        self.con.commit()
+
+    def add_cleanup(self, action: str, paths: list[str], total_bytes: int,
+                    ts: float | None = None) -> None:
+        self.con.execute(
+            "INSERT INTO cleanup_log(ts, action, file_count, total_bytes, sample_paths) VALUES(?,?,?,?,?)",
+            (
+                ts if ts is not None else time.time(),
+                action,
+                len(paths),
+                total_bytes,
+                json.dumps(paths[:10]),
+            ),
+        )
+        self.con.commit()
+
+    def recent_cleanups(self, limit: int = 50) -> list[dict]:
+        rows = self.con.execute(
+            "SELECT id, ts, action, file_count, total_bytes, sample_paths "
+            "FROM cleanup_log ORDER BY ts DESC, id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        out: list[dict] = []
+        for r in rows:
+            try:
+                samples = json.loads(r["sample_paths"])
+            except (ValueError, TypeError):
+                samples = []
+            out.append({
+                "id": r["id"],
+                "ts": r["ts"],
+                "action": r["action"],
+                "file_count": r["file_count"],
+                "total_bytes": r["total_bytes"],
+                "sample_paths": samples if isinstance(samples, list) else [],
+            })
+        return out
+
+    def clear_cleanups(self) -> None:
+        self.con.execute("DELETE FROM cleanup_log")
         self.con.commit()
