@@ -6,11 +6,12 @@ from pathlib import Path
 from PySide6.QtCore import (QAbstractListModel, QEvent, QModelIndex, QRect,
                             QRectF, QSize, Qt, Signal)
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QHBoxLayout, QLabel,
-                                QListView, QSplitter, QStackedWidget, QStyle,
-                                QStyledItemDelegate, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog, QHBoxLayout,
+                                QLabel, QLineEdit, QListView, QSplitter,
+                                QStackedWidget, QStyle, QStyledItemDelegate,
+                                QVBoxLayout, QWidget)
 
-from . import cleanup_logic, dialogs, fileops, presenters, theme
+from . import cleanup_logic, dialogs, fileops, presenters, reports, theme
 from .context import AppContext
 from .models import FileInfo
 from .widgets import Card, PillButton, PreviewPanel, SquircleBadge
@@ -215,6 +216,13 @@ class CleanupPage(QWidget):
 
         filt.addStretch(1)
 
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("Search file, .ext, or path…")
+        self._search.setClearButtonEnabled(True)
+        self._search.setMinimumWidth(180)
+        self._search.textChanged.connect(self._refresh)
+        filt.addWidget(self._search)
+
         cat_lbl = QLabel("Category:")
         cat_lbl.setProperty("kind", "muted")
         filt.addWidget(cat_lbl)
@@ -242,6 +250,8 @@ class CleanupPage(QWidget):
         tick_safe.clicked.connect(self._tick_safe)
         clear = PillButton("Clear Ticks")
         clear.clicked.connect(self._clear_ticks)
+        export_btn = PillButton("Export…")
+        export_btn.clicked.connect(self._export)
         imp = PillButton("Move to Important Vault")
         imp.clicked.connect(self._move_important)
         trash = PillButton("Move to Recycle Bin", danger=True)
@@ -250,6 +260,7 @@ class CleanupPage(QWidget):
 
         act.addWidget(tick_safe)
         act.addWidget(clear)
+        act.addWidget(export_btn)
         act.addStretch(1)
         act.addWidget(imp)
         act.addWidget(trash)
@@ -340,7 +351,8 @@ class CleanupPage(QWidget):
         verdict = self._current_verdict()
         category = self._category.currentText() or "All categories"
         sort = self._sort.currentText()
-        visible = cleanup_logic.filter_and_sort(self._all, verdict, category, sort)
+        query = self._search.text()
+        visible = cleanup_logic.filter_and_sort(self._all, verdict, category, sort, query)
         self._model.set_files(visible[:cleanup_logic.MAX_ROWS])
         self._status.setText(cleanup_logic.match_status(len(visible)))
 
@@ -386,11 +398,43 @@ class CleanupPage(QWidget):
             return
         done, errors = fileops.trash_files([f.path for f in files])
         if done:
-            self._forget(set(done))
+            done_set = set(done)
+            freed_bytes = sum(f.size for f in files if f.path in done_set)
+            self.ctx.history.add_cleanup("Cleanup Trash", done, freed_bytes)
+            self._forget(done_set)
         if errors:
             dialogs.message(self, "Some files failed",
                             fileops.error_dialog_text(errors))
         self._status.setText(f"Moved {len(done)} files to the Recycle Bin.")
+
+    def _export(self) -> None:
+        files = cleanup_logic.filter_and_sort(
+            self._all,
+            self._current_verdict(),
+            self._category.currentText() or "All categories",
+            self._sort.currentText(),
+            self._search.text(),
+        )
+        if not files:
+            self._status.setText("No files to export.")
+            return
+        dest, selected_filter = QFileDialog.getSaveFileName(
+            self,
+            "Export Cleanup Report",
+            "filesift_cleanup.csv",
+            "CSV (*.csv);;JSON (*.json)",
+        )
+        if not dest:
+            return
+        if dest.lower().endswith(".json") or ("JSON" in selected_filter and not dest.lower().endswith(".csv")):
+            if not dest.lower().endswith(".json"):
+                dest += ".json"
+            n = reports.export_files_json(dest, files)
+        else:
+            if not dest.lower().endswith(".csv"):
+                dest += ".csv"
+            n = reports.export_files_csv(dest, files)
+        self._status.setText(f"Exported {n} files to {dest}.")
 
     def _move_important(self) -> None:
         files = self._ticked_files()
@@ -412,7 +456,11 @@ class CleanupPage(QWidget):
             moved_all += m
             errors += e
         if moved_all:
-            self._forget({src for src, _ in moved_all})
+            moved_src = [s for s, _ in moved_all]
+            moved_set = set(moved_src)
+            moved_bytes = sum(f.size for f in files if f.path in moved_set)
+            self.ctx.history.add_cleanup("Move to Vault", moved_src, moved_bytes)
+            self._forget(moved_set)
         if errors:
             dialogs.message(self, "Some files failed",
                             fileops.error_dialog_text(errors))
