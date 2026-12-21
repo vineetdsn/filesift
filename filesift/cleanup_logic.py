@@ -12,7 +12,7 @@ VERDICT_LABEL = {"delete": "Safe to delete", "review": "Review", "keep": "Keep"}
 SORTS = ("Score", "Oldest first", "Largest first")
 
 
-def matches(f: FileInfo, verdict: str, category: str) -> bool:
+def matches(f: FileInfo, verdict: str, category: str, query: str = "") -> bool:
     if verdict == "Safe to delete" and f.bucket != "delete":
         return False
     if verdict == "Review" and f.bucket != "review":
@@ -23,6 +23,11 @@ def matches(f: FileInfo, verdict: str, category: str) -> bool:
         return False
     if category and category != "All categories" and f.category != category:
         return False
+    q = (query or "").strip().lower()
+    if q:
+        hay = f"{f.name} {f.path} {f.category} {' '.join(f.tags)}".lower()
+        if q not in hay:
+            return False
     return True
 
 
@@ -38,8 +43,8 @@ def sort_key(sort: str):
     return lambda f: (-f.score, f.best_date, f.path)
 
 
-def filter_and_sort(files: list[FileInfo], verdict: str, category: str, sort: str) -> list[FileInfo]:
-    return sorted([f for f in files if matches(f, verdict, category)], key=sort_key(sort))
+def filter_and_sort(files: list[FileInfo], verdict: str, category: str, sort: str, query: str = "") -> list[FileInfo]:
+    return sorted([f for f in files if matches(f, verdict, category, query)], key=sort_key(sort))
 
 
 def match_status(total: int) -> str:
