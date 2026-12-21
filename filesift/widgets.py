@@ -574,8 +574,9 @@ class Sidebar(QFrame):
         # Organization & Analysis items
         self._dup = NavButton("duplicates", "duplicates", "Duplicates")
         self._clean = NavButton("cleanup", "cleanup", "Cleanup")
+        self._tools = NavButton("tools", "folder", "Space Hogs")
 
-        for b in (self._dup, self._clean):
+        for b in (self._dup, self._clean, self._tools):
             b.requested.connect(self.page_requested)
             lay.addWidget(b)
 
@@ -618,6 +619,7 @@ class Sidebar(QFrame):
         self._recents.set_active(page_id == "recents")
         self._dup.set_active(page_id == "duplicates")
         self._clean.set_active(page_id == "cleanup")
+        self._tools.set_active(page_id == "tools")
         self._settings.set_active(page_id == "settings")
 
     def set_badges(self, dups: int, safe: int) -> None:

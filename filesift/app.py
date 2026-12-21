@@ -14,6 +14,7 @@ from .page_recents import RecentsPage
 from .page_scan import ScanPage
 from .page_settings import SettingsPage
 from .page_storage import StoragePage
+from .page_tools import ToolsPage
 from .widgets import Sidebar
 
 
@@ -42,6 +43,7 @@ class MainWindow(QMainWindow):
         self._recents_page = RecentsPage(ctx, self._stack)
         self._dup_page = DuplicatesPage(ctx, self._stack)
         self._clean_page = CleanupPage(ctx, self._stack)
+        self._tools_page = ToolsPage(ctx, self._stack)
         self._settings_page = SettingsPage(ctx, self._stack)
 
         self._stack.addWidget(self._scan_page)
@@ -49,6 +51,7 @@ class MainWindow(QMainWindow):
         self._stack.addWidget(self._recents_page)
         self._stack.addWidget(self._dup_page)
         self._stack.addWidget(self._clean_page)
+        self._stack.addWidget(self._tools_page)
         self._stack.addWidget(self._settings_page)
 
         self._page_map = {
@@ -57,7 +60,8 @@ class MainWindow(QMainWindow):
             "recents": 2,
             "duplicates": 3,
             "cleanup": 4,
-            "settings": 5,
+            "tools": 5,
+            "settings": 6,
         }
         self._sidebar.page_requested.connect(self._show_page)
         self._sidebar.theme_changed.connect(self._on_sidebar_theme)
@@ -129,6 +133,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         self._scan_page.stop_workers()
         self._storage_page.stop_workers()
+        self._tools_page.stop_workers()
         event.accept()
 
 
