@@ -6,8 +6,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QScrollArea,
-                               QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel,
+                               QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from .context import AppContext
 from .models import human_size
@@ -106,6 +106,62 @@ class RecentScanCard(Card):
         lay.addWidget(rescan_btn)
 
 
+class CleanupLogCard(Card):
+    """Nordic Zen card representing one cleanup audit log entry."""
+
+    def __init__(self, entry: dict, parent=None):
+        super().__init__("panel", parent)
+        self.setFixedHeight(78)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(16, 10, 16, 10)
+        lay.setSpacing(14)
+
+        lay.addWidget(SquircleBadge("cleanup", size=40, icon_size=20, parent=self))
+
+        info_col = QVBoxLayout()
+        info_col.setSpacing(3)
+
+        top_h = QHBoxLayout()
+        top_h.setSpacing(8)
+        action_lbl = QLabel(entry.get("action") or "Cleanup Action")
+        af = action_lbl.font()
+        af.setPointSize(12)
+        af.setBold(True)
+        action_lbl.setFont(af)
+        top_h.addWidget(action_lbl)
+
+        freed = int(entry.get("total_bytes") or 0)
+        freed_pill = QLabel(f"{human_size(freed)} freed")
+        freed_pill.setProperty("kind", "micro-badge")
+        top_h.addWidget(freed_pill)
+
+        count = int(entry.get("file_count") or 0)
+        count_pill = QLabel(f"{count} item{'s' if count != 1 else ''}")
+        count_pill.setProperty("kind", "tag-badge")
+        top_h.addWidget(count_pill)
+        top_h.addStretch(1)
+
+        ts_val = float(entry.get("ts") or 0.0)
+        when = datetime.fromtimestamp(ts_val).strftime("%d %b %Y, %I:%M %p") if ts_val else "Recently"
+        samples = [str(p) for p in (entry.get("sample_paths") or [])]
+        sample_names = [Path(p).name or p for p in samples[:3]]
+        sample_str = ", ".join(sample_names)
+        if len(samples) > 3:
+            sample_str += f" +{len(samples) - 3}"
+        sub_text = f"{when}  •  {sample_str}" if sample_str else when
+
+        sub_lbl = QLabel(sub_text)
+        sub_lbl.setProperty("kind", "muted")
+        if samples:
+            sub_lbl.setToolTip("\n".join(samples))
+
+        info_col.addLayout(top_h)
+        info_col.addWidget(sub_lbl)
+        lay.addLayout(info_col, 1)
+
+
 class RecentsPage(QWidget):
     """Dedicated Recent Scans history page."""
     rescan_requested = Signal(list)
@@ -158,6 +214,29 @@ class RecentsPage(QWidget):
             summary_row.addWidget(c)
         root.addLayout(summary_row)
 
+        tab_row = QHBoxLayout()
+        tab_row.setSpacing(10)
+        self._tab_group = QButtonGroup(self)
+        self._tab_group.setExclusive(True)
+
+        self._tab_scans = PillButton("Scan History")
+        self._tab_scans.setCheckable(True)
+        self._tab_scans.setChecked(True)
+        self._tab_scans.setFixedHeight(34)
+
+        self._tab_cleanups = PillButton("Cleanup Audit Log")
+        self._tab_cleanups.setCheckable(True)
+        self._tab_cleanups.setFixedHeight(34)
+
+        self._tab_group.addButton(self._tab_scans, 0)
+        self._tab_group.addButton(self._tab_cleanups, 1)
+        self._tab_group.idClicked.connect(lambda _id: self.refresh())
+
+        tab_row.addWidget(self._tab_scans)
+        tab_row.addWidget(self._tab_cleanups)
+        tab_row.addStretch(1)
+        root.addLayout(tab_row)
+
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -175,7 +254,10 @@ class RecentsPage(QWidget):
         self.refresh()
 
     def _clear_history(self) -> None:
-        self.ctx.history.clear()
+        if self._tab_group.checkedId() == 1:
+            self.ctx.history.clear_cleanups()
+        else:
+            self.ctx.history.clear()
         self.refresh()
 
     def refresh(self) -> None:
@@ -187,46 +269,77 @@ class RecentsPage(QWidget):
                 w.deleteLater()
 
         entries = self.ctx.history.recent_scans()
-        self._clear_btn.setEnabled(bool(entries))
+        cleanups = self.ctx.history.recent_cleanups()
+        show_cleanups = self._tab_group.checkedId() == 1
 
         self._card_scans.set_value(str(len(entries)))
         self._card_files.set_value(f"{sum(e['files'] for e in entries):,}")
         self._card_reclaim.set_value(human_size(sum(e["reclaimable"] for e in entries)))
 
-        if not entries:
-            empty = Card("panel", self)
-            el = QVBoxLayout(empty)
-            el.setContentsMargins(24, 36, 24, 36)
-            el.setSpacing(10)
+        if show_cleanups:
+            self._clear_btn.setText("Clear Log")
+            self._clear_btn.setEnabled(bool(cleanups))
+            if not cleanups:
+                empty = Card("panel", self)
+                el = QVBoxLayout(empty)
+                el.setContentsMargins(24, 36, 24, 36)
+                el.setSpacing(10)
 
-            title = QLabel("No scan history yet")
-            tf = title.font()
-            tf.setPointSize(14)
-            tf.setBold(True)
-            title.setFont(tf)
-            title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                title = QLabel("No cleanup actions logged yet")
+                tf = title.font()
+                tf.setPointSize(14)
+                tf.setBold(True)
+                title.setFont(tf)
+                title.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-            sub = QLabel("Run a scan from File cards or Storage & Drives to record results here.")
-            sub.setProperty("kind", "muted")
-            sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                sub = QLabel("Actions from Duplicates, Cleanup, and Storage Tools will be recorded here.")
+                sub.setProperty("kind", "muted")
+                sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-            go_btn = PillButton("Go to File Cards →", primary=True)
-            go_btn.setFixedHeight(36)
-            go_btn.clicked.connect(self.new_scan_requested.emit)
-
-            btn_row = QHBoxLayout()
-            btn_row.addStretch(1)
-            btn_row.addWidget(go_btn)
-            btn_row.addStretch(1)
-
-            el.addWidget(title)
-            el.addWidget(sub)
-            el.addLayout(btn_row)
-            self._list_lay.addWidget(empty)
+                el.addWidget(title)
+                el.addWidget(sub)
+                self._list_lay.addWidget(empty)
+            else:
+                for c in cleanups:
+                    card = CleanupLogCard(c, self._list_host)
+                    self._list_lay.addWidget(card)
         else:
-            for e in entries:
-                card = RecentScanCard(e, self._list_host)
-                card.rescan_requested.connect(self.rescan_requested.emit)
-                self._list_lay.addWidget(card)
+            self._clear_btn.setText("Clear History")
+            self._clear_btn.setEnabled(bool(entries))
+            if not entries:
+                empty = Card("panel", self)
+                el = QVBoxLayout(empty)
+                el.setContentsMargins(24, 36, 24, 36)
+                el.setSpacing(10)
+
+                title = QLabel("No scan history yet")
+                tf = title.font()
+                tf.setPointSize(14)
+                tf.setBold(True)
+                title.setFont(tf)
+                title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+                sub = QLabel("Run a scan from File cards or Storage & Drives to record results here.")
+                sub.setProperty("kind", "muted")
+                sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+                go_btn = PillButton("Go to File Cards →", primary=True)
+                go_btn.setFixedHeight(36)
+                go_btn.clicked.connect(self.new_scan_requested.emit)
+
+                btn_row = QHBoxLayout()
+                btn_row.addStretch(1)
+                btn_row.addWidget(go_btn)
+                btn_row.addStretch(1)
+
+                el.addWidget(title)
+                el.addWidget(sub)
+                el.addLayout(btn_row)
+                self._list_lay.addWidget(empty)
+            else:
+                for e in entries:
+                    card = RecentScanCard(e, self._list_host)
+                    card.rescan_requested.connect(self.rescan_requested.emit)
+                    self._list_lay.addWidget(card)
 
         self._list_lay.addStretch(1)
