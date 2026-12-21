@@ -4,11 +4,11 @@ from __future__ import annotations
 from PySide6.QtCore import (QAbstractListModel, QEvent, QModelIndex, QPoint,
                             QRect, QRectF, QSize, Qt, Signal)
 from PySide6.QtGui import QColor, QFont, QImageReader, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QListView,
-                                QSplitter, QStackedWidget, QStyledItemDelegate,
-                                QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel,
+                                QLineEdit, QListView, QSplitter, QStackedWidget,
+                                QStyledItemDelegate, QVBoxLayout, QWidget)
 
-from . import dialogs, fileops, presenters, theme
+from . import dialogs, fileops, presenters, reports, theme
 from .context import AppContext
 from .duplicates import KEEPER_RULES
 from .models import DupGroup, FileInfo
@@ -223,6 +223,7 @@ class DuplicatesPage(QWidget):
     def __init__(self, ctx: AppContext, parent=None):
         super().__init__(parent)
         self.ctx = ctx
+        self._all_groups: list[DupGroup] = []
         self._state = SelectionState([])
         self._model = GroupModel()
         self._model.set_state(self._state)
@@ -268,8 +269,18 @@ class DuplicatesPage(QWidget):
         auto.clicked.connect(self._auto_select)
         clear = PillButton("Clear Selection")
         clear.clicked.connect(self._clear_selection)
+        export_btn = PillButton("Export…")
+        export_btn.clicked.connect(self._export)
         bar.addWidget(auto)
         bar.addWidget(clear)
+        bar.addWidget(export_btn)
+
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("Filter duplicate groups…")
+        self._search.setClearButtonEnabled(True)
+        self._search.setMinimumWidth(160)
+        self._search.textChanged.connect(self._apply_filter)
+        bar.addWidget(self._search)
         bar.addStretch(1)
 
         self._marked_lbl = QLabel("Nothing marked")
@@ -348,10 +359,22 @@ class DuplicatesPage(QWidget):
 
     # ----- data -----
     def load(self, groups: list[DupGroup]) -> None:
-        self._state = SelectionState(groups)
-        self._model.set_state(self._state)
+        self._all_groups = list(groups)
         self._thumbs.clear()
         self._body_stack.setCurrentIndex(1 if groups else 0)
+        self._apply_filter()
+
+    def _apply_filter(self) -> None:
+        q = self._search.text().strip().lower()
+        if not q:
+            self._state = SelectionState(self._all_groups)
+        else:
+            filtered = [
+                g for g in self._all_groups
+                if any(q in f.name.lower() or q in f.path.lower() for f in g.files)
+            ]
+            self._state = SelectionState(filtered)
+        self._model.set_state(self._state)
         self._update_summary()
 
     def _update_summary(self) -> None:
@@ -403,15 +426,49 @@ class DuplicatesPage(QWidget):
                                ok_text="Move to Recycle Bin"):
             return
         done, errors = fileops.trash_files([f.path for f in files])
+        freed = sum(f.size for f in files if f.path in set(done))
         if done:
+            done_set = set(done)
             self.ctx.cache.forget(done)
+            self.ctx.history.add_cleanup("Duplicates Trash", done, freed)
             self._model.beginResetModel()
-            self._state.remove_files(set(done))
+            self._state.remove_files(done_set)
             self._model.endResetModel()
+            if self._search.text().strip():
+                new_all = []
+                for g in self._all_groups:
+                    rem = [f for f in g.files if f.path not in done_set]
+                    if len(rem) >= 2:
+                        g.files[:] = rem
+                        new_all.append(g)
+                self._all_groups = new_all
+            else:
+                self._all_groups = self._state.groups()
         if errors:
             dialogs.message(self, "Some files failed",
                             fileops.error_dialog_text(errors))
-        freed = sum(f.size for f in files if f.path in set(done))
         self._status.setText(f"Safely moved {len(done)} files to Recycle Bin"
                              + (f" (freed {freed // 1024} KB)" if done else "") + ".")
         self._update_summary()
+
+    def _export(self) -> None:
+        if not self._all_groups:
+            self._status.setText("No duplicate groups to export.")
+            return
+        dest, selected_filter = QFileDialog.getSaveFileName(
+            self,
+            "Export Duplicates Report",
+            "filesift_duplicates.csv",
+            "CSV (*.csv);;JSON (*.json)",
+        )
+        if not dest:
+            return
+        if dest.lower().endswith(".json") or ("JSON" in selected_filter and not dest.lower().endswith(".csv")):
+            if not dest.lower().endswith(".json"):
+                dest += ".json"
+            n = reports.export_duplicates_json(dest, self._all_groups)
+        else:
+            if not dest.lower().endswith(".csv"):
+                dest += ".csv"
+            n = reports.export_duplicates_csv(dest, self._all_groups)
+        self._status.setText(f"Exported {n} records to {dest}.")
