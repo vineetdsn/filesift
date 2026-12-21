@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QHBoxLayout,
                                QScrollArea, QSizePolicy, QSlider,
                                QStackedWidget, QVBoxLayout, QWidget)
 
-from . import icons, presenters, scanner, textextract, theme
+from . import dialogs, fileops, icons, presenters, scanner, textextract, theme
 from .context import AppContext
 from .models import human_size
 from .pipeline import ScanOptions
@@ -399,12 +399,18 @@ class ScanPage(QWidget):
         self._hdr_more.setToolTip("More scan options")
         self._hdr_more.clicked.connect(lambda: self._show_more_menu(self._hdr_more))
 
+        self._quick_clean_btn = PillButton("Quick Clean")
+        self._quick_clean_btn.setFixedHeight(36)
+        self._quick_clean_btn.setToolTip("Safely move checked Temp, Browser, and Installer caches to Recycle Bin")
+        self._quick_clean_btn.clicked.connect(self.quick_clean)
+
         self._start_top = PillButton("Scan & Clean", primary=True)
         self._start_top.setFixedHeight(36)
         theme.add_glow(self._start_top)
         self._start_top.clicked.connect(self.start_scan)
 
         hdr_actions.addWidget(self._hdr_more)
+        hdr_actions.addWidget(self._quick_clean_btn)
         hdr_actions.addWidget(self._start_top)
         top_bar.addLayout(hdr_actions)
         root.addLayout(top_bar)
@@ -836,6 +842,39 @@ class ScanPage(QWidget):
         self._probe_worker = _ProbeWorker(paths, self)
         self._probe_worker.ready.connect(self._on_probe_ready)
         self._probe_worker.start()
+
+    def quick_clean(self) -> None:
+        cache_dirs: list[str] = []
+        installer_dir: str | None = None
+        if self._bento_caches.is_checked():
+            cache_dirs.extend(self._cache_est.get("temp", (0, []))[1])
+        if self._bento_photos.is_checked():
+            cache_dirs.extend(self._cache_est.get("browser", (0, []))[1])
+        if self._bento_installers.is_checked():
+            inst_dirs = self._cache_est.get("installers", (0, []))[1]
+            installer_dir = inst_dirs[0] if inst_dirs else None
+
+        files = scanner.collect_cache_files(cache_dirs, installer_dir=installer_dir)
+        if not files:
+            self._stage.setText("No cleanable Temp, Browser, or Installer files found.")
+            return
+        total_b = sum(f.size for f in files)
+        msg = (
+            f"Move {len(files):,} cached / installer files ({human_size(total_b)}) "
+            "to the Recycle Bin?\nYou can restore them from the Recycle Bin."
+        )
+        if not dialogs.confirm(self, "One-Click Quick Clean", msg, ok_text="Quick Clean"):
+            return
+        done, errors = fileops.trash_files([f.path for f in files])
+        if done:
+            done_set = set(done)
+            freed = sum(f.size for f in files if f.path in done_set)
+            self.ctx.cache.forget(done)
+            self.ctx.history.add_cleanup("Quick Clean", done, freed)
+            self._stage.setText(f"Quick Clean moved {len(done):,} items ({human_size(freed)}) to Recycle Bin.")
+            self._refresh_estimates()
+        if errors:
+            dialogs.message(self, "Some cache items could not be removed", fileops.error_dialog_text(errors))
 
     def _on_probe_ready(self, dir_stats: dict, caches: dict) -> None:
         self._dir_stats.update(dir_stats)
