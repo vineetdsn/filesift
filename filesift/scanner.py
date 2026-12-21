@@ -282,3 +282,141 @@ def walk(
                 except OSError:
                     continue
     return out
+
+
+def find_large_files(
+    roots: list[str],
+    min_bytes: int = 50 * 1024 * 1024,
+    limit: int = 100,
+    skip_names: Iterable[str] | None = None,
+    cancel: Callable[[], bool] | None = None,
+) -> list[FileInfo]:
+    """Return top `limit` largest files >= `min_bytes` sorted descending by size."""
+    files = walk(roots, cancel=cancel, skip_names=skip_names)
+    big = [f for f in files if f.size >= min_bytes]
+    big.sort(key=lambda f: f.size, reverse=True)
+    return big[:limit]
+
+
+def find_empty_and_zero_byte(
+    roots: list[str],
+    skip_names: Iterable[str] | None = None,
+    cancel: Callable[[], bool] | None = None,
+) -> tuple[list[str], list[FileInfo]]:
+    """Return (empty_dirs, zero_byte_files) under roots, skipping system & hidden dirs."""
+    skip_set = SKIP_DIR_NAMES | {n.strip().lower() for n in (skip_names or []) if n.strip()}
+    norm_roots = {_norm(r) for r in roots}
+    empty_dirs: list[str] = []
+    zero_files: list[FileInfo] = []
+    all_dirs: list[str] = []
+
+    stack = [str(r) for r in roots if os.path.isdir(str(r))]
+    while stack:
+        if cancel and cancel():
+            break
+        cur = stack.pop()
+        all_dirs.append(cur)
+        try:
+            it = os.scandir(cur)
+        except OSError:
+            continue
+        with it:
+            for entry in it:
+                try:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name.lower() in skip_set or entry.name.startswith("."):
+                            continue
+                        stack.append(entry.path)
+                    elif entry.is_file(follow_symlinks=False):
+                        st = entry.stat()
+                        if st.st_size == 0:
+                            ext = os.path.splitext(entry.name)[1].lower()
+                            zero_files.append(FileInfo(
+                                path=entry.path,
+                                size=0,
+                                mtime=st.st_mtime,
+                                ctime=st.st_ctime,
+                                ext=ext,
+                                is_image=ext in IMAGE_EXT,
+                            ))
+                except OSError:
+                    continue
+
+    # Check bottom-up so nested empty dirs are also caught cleanly
+    for d in reversed(all_dirs):
+        if _norm(d) in norm_roots:
+            continue
+        try:
+            with os.scandir(d) as it:
+                if next(it, None) is None:
+                    empty_dirs.append(d)
+        except OSError:
+            continue
+
+    return empty_dirs, zero_files
+
+
+def collect_cache_files(
+    cache_dirs: list[str],
+    installer_dir: str | None = None,
+) -> list[FileInfo]:
+    """Collect FileInfo entries from Temp/Browser cache dirs and optional Downloads installers."""
+    seen: set[str] = set()
+    out: list[FileInfo] = []
+
+    def _add_entry(entry: os.DirEntry) -> None:
+        key = _norm(entry.path)
+        if key in seen:
+            return
+        seen.add(key)
+        st = entry.stat()
+        ext = os.path.splitext(entry.name)[1].lower()
+        out.append(FileInfo(
+            path=entry.path,
+            size=st.st_size,
+            mtime=st.st_mtime,
+            ctime=st.st_ctime,
+            ext=ext,
+            is_image=ext in IMAGE_EXT,
+            bucket="delete",
+            score=90,
+        ))
+
+    for d in cache_dirs:
+        if not os.path.isdir(d):
+            continue
+        stack = [d]
+        while stack:
+            cur = stack.pop()
+            try:
+                it = os.scandir(cur)
+            except OSError:
+                continue
+            with it:
+                for entry in it:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            _add_entry(entry)
+                    except OSError:
+                        continue
+
+    if installer_dir and os.path.isdir(installer_dir):
+        try:
+            with os.scandir(installer_dir) as it:
+                for entry in it:
+                    try:
+                        if entry.is_file(follow_symlinks=False):
+                            if os.path.splitext(entry.name)[1].lower() in INSTALLER_EXTS:
+                                _add_entry(entry)
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+
+    return out

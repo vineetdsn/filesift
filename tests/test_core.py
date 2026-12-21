@@ -166,6 +166,38 @@ def test_custom_skip_names():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_large_empty_and_cleanup_log():
+    from filesift.cleanup_logic import filter_and_sort
+    from filesift.models import FileInfo
+    from filesift.scanner import find_empty_and_zero_byte, find_large_files
+
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        empty_sub = tmp / "empty_sub"
+        empty_sub.mkdir()
+        (tmp / "zero.tmp").write_bytes(b"")
+        (tmp / "big_movie.mkv").write_bytes(b"x" * 2048)
+
+        empty_dirs, zero_files = find_empty_and_zero_byte([str(tmp)])
+        assert any(Path(d).name == "empty_sub" for d in empty_dirs)
+        assert len(zero_files) == 1 and zero_files[0].name == "zero.tmp"
+
+        big = find_large_files([str(tmp)], min_bytes=1024, limit=10)
+        assert len(big) == 1 and big[0].name == "big_movie.mkv"
+
+        con = store.connect(":memory:")
+        hist = store.History(con)
+        hist.add_cleanup("Quick Clean", [str(tmp / "zero.tmp")], 0, ts=1700000100.0)
+        logs = hist.recent_cleanups()
+        assert len(logs) == 1 and logs[0]["action"] == "Quick Clean"
+
+        sample = [FileInfo(path=str(tmp / "big_movie.mkv"), size=2048, mtime=1.0, ctime=1.0, ext=".mkv", is_image=False, category="video")]
+        assert len(filter_and_sort(sample, "All", "All categories", "Score", query="mkv")) == 1
+        assert len(filter_and_sort(sample, "All", "All categories", "Score", query="missing")) == 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     test_scan_duplicates_and_classify()
     test_store_migration()
@@ -173,4 +205,5 @@ if __name__ == "__main__":
     test_quick_dir_stats_and_cache_estimate()
     test_analyze_folder_tree()
     test_custom_skip_names()
+    test_large_empty_and_cleanup_log()
     print("ALL OK")
