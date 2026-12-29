@@ -1,6 +1,7 @@
 """Folder walking."""
 from __future__ import annotations
 
+import heapq
 import os
 import tempfile
 from dataclasses import dataclass, field
@@ -291,11 +292,62 @@ def find_large_files(
     skip_names: Iterable[str] | None = None,
     cancel: Callable[[], bool] | None = None,
 ) -> list[FileInfo]:
-    """Return top `limit` largest files >= `min_bytes` sorted descending by size."""
-    files = walk(roots, cancel=cancel, skip_names=skip_names)
-    big = [f for f in files if f.size >= min_bytes]
-    big.sort(key=lambda f: f.size, reverse=True)
-    return big[:limit]
+    """Return top `limit` largest files >= `min_bytes` sorted descending using a bounded min-heap."""
+    if limit <= 0:
+        return []
+    skip_set = SKIP_DIR_NAMES | {n.strip().lower() for n in (skip_names or []) if n.strip()}
+    seen: set[str] = set()
+    heap: list[tuple[int, int, os.DirEntry, os.stat_result]] = []
+    seq = 0
+    stack = [str(r) for r in roots if os.path.isdir(str(r))]
+
+    while stack:
+        if cancel and cancel():
+            break
+        cur = stack.pop()
+        try:
+            it = os.scandir(cur)
+        except OSError:
+            continue
+        with it:
+            for entry in it:
+                try:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name.lower() in skip_set or entry.name.startswith("."):
+                            continue
+                        stack.append(entry.path)
+                    elif entry.is_file(follow_symlinks=False):
+                        key = _norm(entry.path)
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        st = entry.stat()
+                        if st.st_size < min_bytes:
+                            continue
+                        seq += 1
+                        item = (st.st_size, seq, entry, st)
+                        if len(heap) < limit:
+                            heapq.heappush(heap, item)
+                        elif st.st_size > heap[0][0]:
+                            heapq.heapreplace(heap, item)
+                except OSError:
+                    continue
+
+    heap.sort(key=lambda x: x[0], reverse=True)
+    out: list[FileInfo] = []
+    for sz, _seq, entry, st in heap:
+        ext = os.path.splitext(entry.name)[1].lower()
+        out.append(FileInfo(
+            path=entry.path,
+            size=sz,
+            mtime=st.st_mtime,
+            ctime=st.st_ctime,
+            ext=ext,
+            is_image=ext in IMAGE_EXT,
+        ))
+    return out
 
 
 def find_empty_and_zero_byte(
