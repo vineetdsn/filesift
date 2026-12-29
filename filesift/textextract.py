@@ -60,9 +60,10 @@ def _ocr_image(path: str) -> str:
     exe = tesseract_path()
     if not exe:
         return ""
+    safe_path = os.path.abspath(path)
     try:
         res = subprocess.run(
-            [exe, path, "stdout", "-l", ocr_languages(), "--psm", "6"],
+            [exe, safe_path, "stdout", "-l", ocr_languages(), "--psm", "6"],
             capture_output=True, timeout=60, creationflags=_NO_WINDOW,
         )
         return res.stdout.decode("utf-8", errors="ignore")

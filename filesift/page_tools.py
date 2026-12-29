@@ -28,6 +28,8 @@ def _default_roots(ctx: AppContext) -> list[str]:
 
 def _open_containing_folder(path: str, is_dir: bool = False) -> None:
     target = path if is_dir else str(Path(path).parent)
+    if not os.path.isdir(target):
+        return
     try:
         if hasattr(os, "startfile"):
             os.startfile(target)
