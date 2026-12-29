@@ -7,6 +7,15 @@ from pathlib import Path
 
 from .models import DupGroup, FileInfo, human_size
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(val: object) -> object:
+    """Neutralize CSV formula/DDE injection when strings are opened in spreadsheets."""
+    if isinstance(val, str) and val.startswith(_FORMULA_PREFIXES):
+        return "'" + val
+    return val
+
 
 def _file_row(f: FileInfo) -> dict:
     return {
@@ -43,7 +52,7 @@ def export_files_csv(dest: str | Path, files: list[FileInfo]) -> int:
             row = _file_row(f)
             row["tags"] = ", ".join(row["tags"])
             row["reasons"] = "; ".join(row["reasons"])
-            writer.writerow(row)
+            writer.writerow({k: _csv_safe(v) for k, v in row.items()})
     return len(files)
 
 
@@ -74,10 +83,10 @@ def export_duplicates_csv(dest: str | Path, groups: list[DupGroup]) -> int:
             for f in g.files:
                 writer.writerow({
                     "group": idx,
-                    "kind": g.kind,
+                    "kind": _csv_safe(g.kind),
                     "group_wasted_bytes": wasted,
-                    "path": f.path,
-                    "name": f.name,
+                    "path": _csv_safe(f.path),
+                    "name": _csv_safe(f.name),
                     "size": f.size,
                     "human_size": human_size(f.size),
                     "width": f.width,
