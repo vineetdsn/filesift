@@ -21,9 +21,40 @@ def unique_target(dest_dir: Path, name: str) -> Path:
     return target
 
 
+_CRITICAL_PREFIXES = tuple(
+    os.path.normcase(os.path.abspath(p))
+    for p in (
+        os.environ.get("SystemRoot", r"C:\Windows"),
+        os.environ.get("ProgramFiles", r"C:\Program Files"),
+        os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+    )
+    if p
+)
+
+
+def is_safe_user_path(path: str) -> bool:
+    """Reject drive roots, system directories, and symlinks from destructive file ops."""
+    try:
+        if os.path.islink(path):
+            return False
+        norm = os.path.normcase(os.path.abspath(path))
+        p_obj = Path(norm)
+        if p_obj.parent == p_obj:  # drive root like C:\ or /
+            return False
+        for sys_p in _CRITICAL_PREFIXES:
+            if norm == sys_p or norm.startswith(sys_p + os.sep):
+                return False
+        return True
+    except OSError:
+        return False
+
+
 def trash_files(paths: list[str]) -> tuple[list[str], list[str]]:
     done, errors = [], []
     for p in paths:
+        if not is_safe_user_path(p):
+            errors.append(f"{Path(p).name}: Refused protected system or symlink path")
+            continue
         try:
             send2trash(os.path.normpath(p))
             done.append(p)
@@ -36,6 +67,9 @@ def move_files(paths: list[str], dest_dir: Path) -> tuple[list[tuple[str, str]],
     dest_dir.mkdir(parents=True, exist_ok=True)
     moved, errors = [], []
     for p in paths:
+        if not is_safe_user_path(p):
+            errors.append(f"{Path(p).name}: Refused protected system or symlink path")
+            continue
         try:
             target = unique_target(dest_dir, Path(p).name)
             shutil.move(p, target)
