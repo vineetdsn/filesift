@@ -1,6 +1,8 @@
 """Duplicates page: group list with tile grid, selection and delete — Nordic Zen UI/UX."""
 from __future__ import annotations
 
+from collections import OrderedDict
+
 from PySide6.QtCore import (QAbstractListModel, QEvent, QModelIndex, QPoint,
                             QRect, QRectF, QSize, Qt, Signal)
 from PySide6.QtGui import QColor, QFont, QImageReader, QPainter, QPainterPath, QPen, QPixmap
@@ -208,13 +210,7 @@ class GroupDelegate(QStyledItemDelegate):
 
 
 def _elide(text: str, width: int, painter: QPainter) -> str:
-    fm = painter.fontMetrics()
-    if fm.horizontalAdvance(text) <= width:
-        return text
-    ell = "…"
-    while text and fm.horizontalAdvance(text + ell) > width:
-        text = text[:-1]
-    return text + ell if text else ell
+    return painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, max(1, int(width)))
 
 
 class DuplicatesPage(QWidget):
@@ -227,7 +223,7 @@ class DuplicatesPage(QWidget):
         self._state = SelectionState([])
         self._model = GroupModel()
         self._model.set_state(self._state)
-        self._thumbs: dict[str, QPixmap] = {}
+        self._thumbs: OrderedDict[str, QPixmap] = OrderedDict()
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(28, 24, 28, 24)
@@ -390,10 +386,11 @@ class DuplicatesPage(QWidget):
 
     def thumb(self, f: FileInfo) -> QPixmap:
         if f.path in self._thumbs:
+            self._thumbs.move_to_end(f.path)
             return self._thumbs[f.path]
         pm = _load_thumb(f.path, THUMB_H) if f.is_image else QPixmap()
-        if len(self._thumbs) > 800:
-            self._thumbs.clear()
+        if len(self._thumbs) >= 400:
+            self._thumbs.popitem(last=False)
         self._thumbs[f.path] = pm
         return pm
 
